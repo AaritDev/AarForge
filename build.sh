@@ -6,7 +6,7 @@ IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 VENV_PY="${SCRIPT_DIR}/.venv/bin/python"
-DEFAULT_MODEL="unsloth/Qwen2.5-3B-Instruct-bnb-4bit"
+DEFAULT_MODEL="huihui-ai/Llama-3.2-3B-Instruct-abliterated"
 DEFAULT_SYSTEM_PROMPT="You are a helpful assistant trained with AarForge."
 AARFORGE_DIR="${SCRIPT_DIR}/AarForge"
 WORKSPACE_SETTINGS_FILE="${AARFORGE_DIR}/settings.json"

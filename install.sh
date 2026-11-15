@@ -5,7 +5,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-DEFAULT_MODEL="unsloth/Qwen2.5-3B-Instruct-bnb-4bit"
+DEFAULT_MODEL="huihui-ai/Llama-3.2-3B-Instruct-abliterated"
 UNSLOTH_VERSION="2026.11.4"
 
 # Enable color only for interactive terminals and respect the standard opt-out.
@@ -364,7 +364,7 @@ if [[ ! -s "$SETTINGS_FILE" ]]; then
   "schema_version": 1,
   "bot_name": "my_custom_bot",
   "dataset_path": "",
-  "base_model": "unsloth/Qwen2.5-3B-Instruct-bnb-4bit",
+  "base_model": "huihui-ai/Llama-3.2-3B-Instruct-abliterated",
   "training_epochs": "3",
   "training_steps": "60",
   "max_seq_length": "2048",
