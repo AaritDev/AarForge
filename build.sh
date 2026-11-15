@@ -10,7 +10,6 @@ DEFAULT_MODEL="huihui-ai/Llama-3.2-3B-Instruct-abliterated"
 DEFAULT_SYSTEM_PROMPT="You are a helpful assistant trained with AarForge."
 AARFORGE_DIR="${SCRIPT_DIR}/AarForge"
 WORKSPACE_SETTINGS_FILE="${AARFORGE_DIR}/settings.json"
-MODEL_SETTINGS_ROOT="${AARFORGE_DIR}/Models"
 SETTINGS_FILE="$WORKSPACE_SETTINGS_FILE"
 LEGACY_SETTINGS_FILE="${SCRIPT_DIR}/.aarforge-settings.json"
 LOGS_DIR="${AARFORGE_DIR}/Logs"
@@ -232,7 +231,7 @@ if not isinstance(value, str):
     raise SystemExit(f"AarForge setting '{key}' in {settings_path} must be a string.")
 print(value or fallback, end="")
 PY
-        )" || die "Could not load model settings from $SETTINGS_FILE."
+        )" || die "Could not load workspace settings from $SETTINGS_FILE."
     else
         value="$fallback"
     fi
@@ -240,7 +239,7 @@ PY
 }
 
 prompt_new_model() {
-    local default="$1" candidate
+    local default="$1" candidate existing_run
     while :; do
         read -r -p "? New model name (lowercase letters, digits, . _ -) [$default]: " candidate || die 'No model selected.'
         candidate="${candidate:-$default}"
@@ -248,34 +247,40 @@ prompt_new_model() {
             info 'Use 1-64 lowercase letters/digits and . _ -; the first character must be alphanumeric.'
             continue
         fi
-        if [[ -s "${MODEL_SETTINGS_ROOT}/${candidate}/settings.json" ]]; then
-            info "A saved model named '$candidate' already exists. Select it from the list instead."
-            continue
-        fi
-        [[ ! -L "${MODEL_SETTINGS_ROOT}/${candidate}" ]] || die "Model settings directory is a symbolic link: ${MODEL_SETTINGS_ROOT}/${candidate}"
+        for existing_run in "${RUNS_DIR}/${candidate}"/*; do
+            if [[ -d "$existing_run" && "${existing_run##*/}" =~ ^[0-9]+$ ]]; then
+                info "A model named '$candidate' already exists. Select it from the list instead."
+                continue 2
+            fi
+        done
         BOT_NAME="$candidate"
         return 0
     done
 }
 
 select_model() {
-    local choice model_dir model_name default_model i selected_index
+    local choice model_dir model_name default_model i selected_index has_runs existing_run
     local -a models
-    mkdir -p -- "$MODEL_SETTINGS_ROOT" || die "Could not create model settings directory $MODEL_SETTINGS_ROOT."
-    chmod 700 "$MODEL_SETTINGS_ROOT"
-
     while :; do
         models=()
-        for model_dir in "$MODEL_SETTINGS_ROOT"/*; do
-            [[ -d "$model_dir" && ! -L "$model_dir" && -s "$model_dir/settings.json" && ! -L "$model_dir/settings.json" ]] || continue
+        for model_dir in "$RUNS_DIR"/*; do
+            [[ -d "$model_dir" && ! -L "$model_dir" ]] || continue
             model_name="${model_dir##*/}"
             [[ "$model_name" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || continue
+            has_runs=0
+            for existing_run in "$model_dir"/*; do
+                if [[ -d "$existing_run" && "${existing_run##*/}" =~ ^[0-9]+$ ]]; then
+                    has_runs=1
+                    break
+                fi
+            done
+            (( has_runs )) || continue
             models+=("$model_name")
         done
 
         if ((${#models[@]} == 0)); then
             load_setting bot_name 'my_custom_bot' default_model
-            info 'No saved model profiles yet. Create your first model profile.'
+            info 'No previous runs found. Choose a name for your first model.'
             prompt_new_model "$default_model"
             return 0
         fi
@@ -285,8 +290,8 @@ select_model() {
         for i in "${!models[@]}"; do
             printf '  %d) %s\n' "$((i + 1))" "${models[$i]}"
         done
-        printf '  n) Create a new model\n'
-        read -r -p '? Choose a model number or n to create one: ' choice || die 'No model selected.'
+        printf '  n) Train a different model\n'
+        read -r -p '? Choose a model number or n for a different model: ' choice || die 'No model selected.'
         case "${choice,,}" in
             n|new)
                 prompt_new_model 'new_model'
@@ -420,28 +425,6 @@ fi
 
 ui_section 'Model'
 select_model
-MODEL_SETTINGS_DIR="${MODEL_SETTINGS_ROOT}/${BOT_NAME}"
-if [[ -L "$MODEL_SETTINGS_DIR" ]]; then
-    die "Model settings directory is a symbolic link: $MODEL_SETTINGS_DIR"
-fi
-mkdir -p -- "$MODEL_SETTINGS_DIR" || die "Could not create model settings directory $MODEL_SETTINGS_DIR."
-chmod 700 "$MODEL_SETTINGS_DIR"
-SETTINGS_FILE="${MODEL_SETTINGS_DIR}/settings.json"
-if [[ ! -s "$SETTINGS_FILE" ]]; then
-    HAS_SAVED_MODEL_SETTINGS=0
-    for model_settings in "$MODEL_SETTINGS_ROOT"/*/settings.json; do
-        if [[ -s "$model_settings" && ! -L "$model_settings" ]]; then
-            HAS_SAVED_MODEL_SETTINGS=1
-            break
-        fi
-    done
-    if (( ! HAS_SAVED_MODEL_SETTINGS )) && [[ -s "$WORKSPACE_SETTINGS_FILE" ]]; then
-        [[ ! -L "$SETTINGS_FILE" ]] || die "Model settings file is a symbolic link: $SETTINGS_FILE"
-        cp -- "$WORKSPACE_SETTINGS_FILE" "$SETTINGS_FILE" || die "Could not initialize model settings from $WORKSPACE_SETTINGS_FILE."
-        chmod 600 "$SETTINGS_FILE"
-        info "Copied existing workspace settings into the '$BOT_NAME' model profile."
-    fi
-fi
 MODEL_LOGS_DIR="${LOGS_DIR}/${BOT_NAME}"
 MODEL_RUNS_DIR="${RUNS_DIR}/${BOT_NAME}"
 mkdir -p -- "$MODEL_LOGS_DIR" "$MODEL_RUNS_DIR" || die "Could not create model folders for '$BOT_NAME'."
@@ -461,6 +444,23 @@ mkdir -m 700 -- "$RUN_LOG_DIR" "$RUN_DIR" || die "Could not create run folders f
 EVENT_LOG="${RUN_LOG_DIR}/events.jsonl"
 : > "$EVENT_LOG"
 chmod 600 "$EVENT_LOG"
+
+# Retain only this model's newest run artifacts; other models are unaffected.
+"$VENV_PY" - "$MODEL_RUNS_DIR" "$RUN_DIR" <<'PY' || die "Could not remove older runs for model '$BOT_NAME'."
+import shutil
+import sys
+from pathlib import Path
+
+runs_root = Path(sys.argv[1]).resolve()
+current = Path(sys.argv[2]).resolve()
+for old_run in runs_root.iterdir():
+    if old_run == current:
+        continue
+    if old_run.is_symlink() or old_run.is_file():
+        old_run.unlink()
+    elif old_run.is_dir():
+        shutil.rmtree(old_run)
+PY
 
 # Keep recent logs bounded per model, but never delete the run artifacts under Runs/.
 "$VENV_PY" - "$MODEL_LOGS_DIR" "$RUN_LOG_DIR" <<'PY' || die 'Could not enforce the 30-run log retention limit.'
@@ -704,7 +704,7 @@ for settings_name in sys.argv[1:]:
             temporary_path.unlink(missing_ok=True)
 PY
 then
-    die "Could not save model or run settings to $SETTINGS_FILE."
+    die "Could not save workspace or run settings to $SETTINGS_FILE."
 fi
 
 # The generated runner owns dataset checks, model loading, training, and adapter

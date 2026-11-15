@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/github-repo-blue?logo=github" alt="Github Repo">
   </a>
   <a href="https://www.python.org/">
-    <img src="https://img.shields.io/badge/python-3.11-blue.svg" alt="Python 3.11">
+    <img src="https://img.shields.io/badge/python-3.13-blue.svg" alt="Python 3.13">
   </a>
   <a href="https://www.gnu.org/licenses/gpl-3.0">
     <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3">
@@ -39,17 +39,17 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 - **Conversational JSONL:** Supports OpenAI-style datasets containing `system`, `user`, and `assistant` messages.
 - **LoRA Fine-tuning:** Trains lightweight adapters instead of updating the entire base model.
 - **GGUF Export:** Merges and exports the fine-tuned model into GGUF format.
-- **Ollama Integration:** Automatically generates an Ollama Modelfile and creates a local Ollama model.
+- **Ollama Integration:** Generates an Ollama Modelfile and deploys a local model when Ollama is installed and reachable; training and export can complete without Ollama.
 
 ## Requirements
 
 - NVIDIA GPU with CUDA support.
 - **Recommended:** 6GB or more VRAM (requirements vary depending on the model and configuration).
-- Python 3.10 or newer.
+- Python 3.10–3.13 (the installer creates a Python 3.13 environment).
 - Linux environment with Bash.
-- Git or curl.
+- `curl` for installation; Git, CMake, `make`, and a C++ compiler for GGUF export.
 - Internet connection for downloading dependencies and model weights.
-- **At least 45GB of available storage.** This puppy EATS SSDs. In this economy?!
+- Store Requirements may vary from 10GB to 50GB, I would say a minimum of like 20GB for your first run
 
 *Actual resource requirements depend on the selected base model, training configuration, and export process.*
 
@@ -155,17 +155,17 @@ The interactive wizard will request the following information:
 |---|---|
 | Custom AI Name | Name of your Ollama model |
 | Dataset Path | Path to your conversational JSONL dataset |
-| Base Model ID | Hugging Face or Unsloth base model identifier |
+| Base Model ID | Hugging Face or Unsloth base model identifier (default: `huihui-ai/Llama-3.2-3B-Instruct-abliterated`) |
 | Training Epochs | Number of passes through the training dataset (1–999999; default: 3) |
 | Training Steps | Maximum optimizer steps (0–999999; default: 60; enter 0 to use epochs) |
 | System Prompt | System instructions for Ollama inference |
 | Temperature | Controls response randomness during inference |
 
-At the start of each build, choose a saved model profile from the menu or create a new one. Each profile keeps its own settings in `AarForge/Models/<model-name>/settings.json`, including its dataset, base model, training options, and inference settings; those values become that model's prompt defaults on later runs. `install.sh` creates the `AarForge/Logs` and `AarForge/Runs` folders and initializes workspace defaults in `AarForge/settings.json`. The workspace settings seed the first model profile (including settings migrated from `.aarforge-settings.json`); new profiles don't inherit another model's settings.
+At the start of each build, choose a previously used model or enter a name for a different model. Settings are shared across the workspace in `AarForge/settings.json`; each build updates those shared prompt defaults, rather than saving separate settings per model. `install.sh` initializes the workspace settings, and existing `.aarforge-settings.json` files are migrated automatically. Previously created per-model settings files are no longer used and are left untouched.
 
 When both training limits are configured, a positive step count takes precedence over epochs. The default run is therefore 60 steps; enter `0` steps to train for the configured number of epochs.
 
-Each run gets a 16-bit numeric code and is grouped under its custom model name: artifacts are stored in `AarForge/Runs/<model-name>/<code>`, and its settings snapshot, JSON report, and JSONL event log in `AarForge/Logs/<model-name>/<code>`. The event log records timestamp, run code, stage, severity, and message. Only the 30 newest run-log folders for that model are retained; older logs are removed automatically, while training artifacts are kept. Existing run folders in the old flat layout are left untouched. Detailed output from Unsloth, model loading, export, and Ollama is captured in that JSONL log. Loading/export progress is shown live and updates in place; full training metrics are preserved in the event log, and a periodic notice appears if a stage is quiet for a while.
+Each run gets a 16-bit numeric code and is grouped under its custom model name: artifacts are stored in `AarForge/Runs/<model-name>/<code>`, and its settings snapshot, JSON report, and JSONL event log in `AarForge/Logs/<model-name>/<code>`. Only the newest run's artifacts are kept for each model: older run folders for that model are removed when its next run starts, while runs for other models are unaffected. Only the 30 newest run-log folders for that model are retained. The event log records timestamp, run code, stage, severity, and message. Existing run folders in the old flat layout are left untouched. Detailed output from Unsloth, model loading, export, and Ollama is captured in that JSONL log. Loading/export progress is shown live and updates in place; full training metrics are preserved in the event log, and a periodic notice appears if a stage is quiet for a while.
 
 Both scripts use the same terminal status labels and confirmation prompts. Press Enter to accept a displayed default; set `NO_COLOR=1` to disable terminal colors.
 
@@ -178,7 +178,7 @@ AarForge automatically handles the following pipeline:
 3. Adapter weight saving.
 4. GGUF export.
 5. Ollama Modelfile generation.
-6. Ollama model creation.
+6. Ollama model creation, when Ollama is installed and reachable. Otherwise, training and export still complete, and deployment can be done later.
 
 Depending on your hardware, model size, and training configuration, this process can take some time.
 
@@ -205,19 +205,35 @@ That's it. Your fine-tuned model is now ready for local inference.
 After installation and a successful build, your workspace will contain files similar to:
 
 ```text
-AarForge/
+workspace/
 ├── .venv/
 ├── build.sh
 ├── sample_dataset.jsonl
-├── my_dataset.jsonl
-├── train_bot.py
-├── export_gguf.py
-├── my_custom_bot_adapter/
-├── my_custom_bot_gguf/
-└── Modelfile
+├── <model-name>_dataset.jsonl
+└── AarForge/
+    ├── settings.json
+    ├── capture_output.py
+    ├── Logs/
+    │   ├── installer.jsonl
+    │   └── <model-name>/
+    │       └── <run-code>/
+    │           ├── events.jsonl
+    │           ├── report.json
+    │           └── settings.json
+    └── Runs/
+        └── <model-name>/
+            └── <run-code>/
+                ├── adapter/
+                ├── gguf/
+                ├── preflight.py
+                ├── train_bot.py
+                ├── export_gguf.py
+                ├── read_manifest.py
+                ├── write_modelfile.py
+                └── Modelfile
 ```
 
-*Generated model directories and filenames depend on your configuration.*
+*Generated model names, run codes, and output files depend on your configuration. Only the newest run is retained under each model's `Runs` folder.*
 
 ## Demos
 
