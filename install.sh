@@ -409,7 +409,7 @@ success 'AarForge is ready to use.'
 printf 'Workspace:       %s\n' "$INSTALL_DIR"
 printf 'Virtual env:     %s\n' "$INSTALL_DIR/.venv"
 printf 'Sample dataset:  %s\n' "$SAMPLE_DATASET"
-printf 'Settings:        %s\n' "$SETTINGS_FILE"
+printf 'Initial settings: %s\n' "$SETTINGS_FILE"
 printf 'Run logs:        %s/Logs\n' "$AARFORGE_DIR"
 printf 'Install log:     %s\n' "$INSTALL_LOG"
 printf '%s\n' 'Next: cd into the workspace and run ./build.sh'

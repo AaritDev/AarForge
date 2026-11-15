@@ -9,7 +9,9 @@ VENV_PY="${SCRIPT_DIR}/.venv/bin/python"
 DEFAULT_MODEL="unsloth/Qwen2.5-3B-Instruct-bnb-4bit"
 DEFAULT_SYSTEM_PROMPT="You are a helpful assistant trained with AarForge."
 AARFORGE_DIR="${SCRIPT_DIR}/AarForge"
-SETTINGS_FILE="${AARFORGE_DIR}/settings.json"
+WORKSPACE_SETTINGS_FILE="${AARFORGE_DIR}/settings.json"
+MODEL_SETTINGS_ROOT="${AARFORGE_DIR}/Models"
+SETTINGS_FILE="$WORKSPACE_SETTINGS_FILE"
 LEGACY_SETTINGS_FILE="${SCRIPT_DIR}/.aarforge-settings.json"
 LOGS_DIR="${AARFORGE_DIR}/Logs"
 RUNS_DIR="${AARFORGE_DIR}/Runs"
@@ -17,6 +19,8 @@ RUNS_DIR="${AARFORGE_DIR}/Runs"
 RUN_DIR=""
 RUN_CODE=""
 RUN_LOG_DIR=""
+MODEL_RUNS_DIR=""
+MODEL_LOGS_DIR=""
 EVENT_LOG=""
 LOG_CAPTURE_SCRIPT=""
 BOT_NAME=""
@@ -228,11 +232,78 @@ if not isinstance(value, str):
     raise SystemExit(f"AarForge setting '{key}' in {settings_path} must be a string.")
 print(value or fallback, end="")
 PY
-        )" || die "Could not load workspace settings from $SETTINGS_FILE."
+        )" || die "Could not load model settings from $SETTINGS_FILE."
     else
         value="$fallback"
     fi
     printf -v "$variable" '%s' "$value"
+}
+
+prompt_new_model() {
+    local default="$1" candidate
+    while :; do
+        read -r -p "? New model name (lowercase letters, digits, . _ -) [$default]: " candidate || die 'No model selected.'
+        candidate="${candidate:-$default}"
+        if [[ ! "$candidate" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]]; then
+            info 'Use 1-64 lowercase letters/digits and . _ -; the first character must be alphanumeric.'
+            continue
+        fi
+        if [[ -s "${MODEL_SETTINGS_ROOT}/${candidate}/settings.json" ]]; then
+            info "A saved model named '$candidate' already exists. Select it from the list instead."
+            continue
+        fi
+        [[ ! -L "${MODEL_SETTINGS_ROOT}/${candidate}" ]] || die "Model settings directory is a symbolic link: ${MODEL_SETTINGS_ROOT}/${candidate}"
+        BOT_NAME="$candidate"
+        return 0
+    done
+}
+
+select_model() {
+    local choice model_dir model_name default_model i selected_index
+    local -a models
+    mkdir -p -- "$MODEL_SETTINGS_ROOT" || die "Could not create model settings directory $MODEL_SETTINGS_ROOT."
+    chmod 700 "$MODEL_SETTINGS_ROOT"
+
+    while :; do
+        models=()
+        for model_dir in "$MODEL_SETTINGS_ROOT"/*; do
+            [[ -d "$model_dir" && ! -L "$model_dir" && -s "$model_dir/settings.json" && ! -L "$model_dir/settings.json" ]] || continue
+            model_name="${model_dir##*/}"
+            [[ "$model_name" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || continue
+            models+=("$model_name")
+        done
+
+        if ((${#models[@]} == 0)); then
+            load_setting bot_name 'my_custom_bot' default_model
+            info 'No saved model profiles yet. Create your first model profile.'
+            prompt_new_model "$default_model"
+            return 0
+        fi
+
+        mapfile -t models < <(printf '%s\n' "${models[@]}" | sort)
+        ui_section 'Select model'
+        for i in "${!models[@]}"; do
+            printf '  %d) %s\n' "$((i + 1))" "${models[$i]}"
+        done
+        printf '  n) Create a new model\n'
+        read -r -p '? Choose a model number or n to create one: ' choice || die 'No model selected.'
+        case "${choice,,}" in
+            n|new)
+                prompt_new_model 'new_model'
+                return 0
+                ;;
+            *)
+                if [[ "$choice" =~ ^[1-9][0-9]{0,5}$ ]]; then
+                    selected_index=$((10#$choice))
+                    if (( selected_index <= ${#models[@]} )); then
+                        BOT_NAME="${models[$((selected_index - 1))]}"
+                        return 0
+                    fi
+                fi
+                info 'Invalid selection.'
+                ;;
+        esac
+    done
 }
 
 # Write reports through a temporary file so an interrupted write cannot leave a
@@ -347,23 +418,52 @@ if [[ ! -s "$SETTINGS_FILE" && -s "$LEGACY_SETTINGS_FILE" ]]; then
     info "Migrated existing settings to $SETTINGS_FILE."
 fi
 
+ui_section 'Model'
+select_model
+MODEL_SETTINGS_DIR="${MODEL_SETTINGS_ROOT}/${BOT_NAME}"
+if [[ -L "$MODEL_SETTINGS_DIR" ]]; then
+    die "Model settings directory is a symbolic link: $MODEL_SETTINGS_DIR"
+fi
+mkdir -p -- "$MODEL_SETTINGS_DIR" || die "Could not create model settings directory $MODEL_SETTINGS_DIR."
+chmod 700 "$MODEL_SETTINGS_DIR"
+SETTINGS_FILE="${MODEL_SETTINGS_DIR}/settings.json"
+if [[ ! -s "$SETTINGS_FILE" ]]; then
+    HAS_SAVED_MODEL_SETTINGS=0
+    for model_settings in "$MODEL_SETTINGS_ROOT"/*/settings.json; do
+        if [[ -s "$model_settings" && ! -L "$model_settings" ]]; then
+            HAS_SAVED_MODEL_SETTINGS=1
+            break
+        fi
+    done
+    if (( ! HAS_SAVED_MODEL_SETTINGS )) && [[ -s "$WORKSPACE_SETTINGS_FILE" ]]; then
+        [[ ! -L "$SETTINGS_FILE" ]] || die "Model settings file is a symbolic link: $SETTINGS_FILE"
+        cp -- "$WORKSPACE_SETTINGS_FILE" "$SETTINGS_FILE" || die "Could not initialize model settings from $WORKSPACE_SETTINGS_FILE."
+        chmod 600 "$SETTINGS_FILE"
+        info "Copied existing workspace settings into the '$BOT_NAME' model profile."
+    fi
+fi
+MODEL_LOGS_DIR="${LOGS_DIR}/${BOT_NAME}"
+MODEL_RUNS_DIR="${RUNS_DIR}/${BOT_NAME}"
+mkdir -p -- "$MODEL_LOGS_DIR" "$MODEL_RUNS_DIR" || die "Could not create model folders for '$BOT_NAME'."
+chmod 700 "$MODEL_LOGS_DIR" "$MODEL_RUNS_DIR"
+
 RUN_CODE=$(( $(date +%s) % 65536 ))
 CODE_ATTEMPTS=0
 # Run IDs are compact numeric labels; advance on collision instead of overwriting.
-while [[ -e "$LOGS_DIR/$RUN_CODE" || -L "$LOGS_DIR/$RUN_CODE" || -e "$RUNS_DIR/$RUN_CODE" || -L "$RUNS_DIR/$RUN_CODE" ]]; do
+while [[ -e "$MODEL_LOGS_DIR/$RUN_CODE" || -L "$MODEL_LOGS_DIR/$RUN_CODE" || -e "$MODEL_RUNS_DIR/$RUN_CODE" || -L "$MODEL_RUNS_DIR/$RUN_CODE" ]]; do
     (( CODE_ATTEMPTS += 1 ))
     (( CODE_ATTEMPTS < 65536 )) || die 'All 16-bit run codes are already in use; archive older run artifacts before building again.'
     RUN_CODE=$(( (RUN_CODE + 1) % 65536 ))
 done
-RUN_LOG_DIR="${LOGS_DIR}/${RUN_CODE}"
-RUN_DIR="${RUNS_DIR}/${RUN_CODE}"
+RUN_LOG_DIR="${MODEL_LOGS_DIR}/${RUN_CODE}"
+RUN_DIR="${MODEL_RUNS_DIR}/${RUN_CODE}"
 mkdir -m 700 -- "$RUN_LOG_DIR" "$RUN_DIR" || die "Could not create run folders for code $RUN_CODE."
 EVENT_LOG="${RUN_LOG_DIR}/events.jsonl"
 : > "$EVENT_LOG"
 chmod 600 "$EVENT_LOG"
 
-# Keep recent logs bounded, but never delete the run artifacts under Runs/.
-"$VENV_PY" - "$LOGS_DIR" "$RUN_LOG_DIR" <<'PY' || die 'Could not enforce the 30-run log retention limit.'
+# Keep recent logs bounded per model, but never delete the run artifacts under Runs/.
+"$VENV_PY" - "$MODEL_LOGS_DIR" "$RUN_LOG_DIR" <<'PY' || die 'Could not enforce the 30-run log retention limit.'
 import shutil
 import sys
 from pathlib import Path
@@ -434,11 +534,7 @@ else
     warn 'Ollama is not installed. Training/export will continue; Stage 3 will be skipped.'
 fi
 
-BOT_NAME=""
 ui_section 'Model and dataset'
-load_setting bot_name 'my_custom_bot' SETTINGS_BOT_NAME
-prompt_value BOT_NAME 'Enter your model name (lowercase letters, digits, . _ -)' "$SETTINGS_BOT_NAME"
-[[ "$BOT_NAME" =~ ^[a-z0-9][a-z0-9._-]{0,63}$ ]] || die 'Invalid model name. Use 1-64 lowercase letters/digits and . _ -; the first character must be alphanumeric.'
 REPLACE_MODEL=0
 if (( OLLAMA_READY )); then
     if ollama show "$BOT_NAME" >/dev/null 2>&1; then
@@ -608,7 +704,7 @@ for settings_name in sys.argv[1:]:
             temporary_path.unlink(missing_ok=True)
 PY
 then
-    die "Could not save workspace or run settings to $SETTINGS_FILE."
+    die "Could not save model or run settings to $SETTINGS_FILE."
 fi
 
 # The generated runner owns dataset checks, model loading, training, and adapter
