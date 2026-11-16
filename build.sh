@@ -151,7 +151,7 @@ PY
 
 # Browse folders and JSONL files while keeping generated caches out of the menu.
 select_jsonl_dataset() {
-    local current="$PWD" choice entry i redraw=0 menu_lines=0
+    local current="$PWD" choice entry i redraw=0 menu_lines=0 pending_choices="" choice_token
     local -a dirs files
     while :; do
         if (( redraw )) && [[ -t 1 ]]; then clear_selector_lines "$menu_lines"; fi
@@ -163,12 +163,30 @@ select_jsonl_dataset() {
         menu_lines=$((menu_lines + 1))
         printf '  u) Go to parent directory\n'
         menu_lines=$((menu_lines + 1))
+        printf '  Tip: chain actions, e.g. uud2f1 (parent, parent, folder 2, file 1)\n'
+        menu_lines=$((menu_lines + 1))
         mapfile -d '' -t dirs < <(find "$current" -mindepth 1 -maxdepth 1 -type d ! -name unsloth_compiled_cache -print0 2>/dev/null | sort -z)
         mapfile -d '' -t files < <(find "$current" -mindepth 1 -maxdepth 1 -type f -iname '*.jsonl' -readable -print0 2>/dev/null | sort -z)
         for i in "${!dirs[@]}"; do printf '  d%d) %s/\n' "$((i+1))" "$(basename -- "${dirs[$i]}")"; menu_lines=$((menu_lines + 1)); done
         for i in "${!files[@]}"; do printf '  f%d) %s\n' "$((i+1))" "$(basename -- "${files[$i]}")"; menu_lines=$((menu_lines + 1)); done
-        read -r -p '? Choose a folder/file (d1, f1, u, 0): ' choice || die 'No dataset selected.'
-        menu_lines=$((menu_lines + 1))
+        if [[ -z "$pending_choices" ]]; then
+            read -r -p '? Choose a folder/file (d1, f1, u, 0): ' choice || die 'No dataset selected.'
+            if [[ ! "$choice" =~ ^([uU]|0|[df][0-9]+)$ && "$choice" =~ ^[uUdf0-9]+$ && ${#choice} -gt 1 ]]; then
+                pending_choices="$choice"
+            fi
+            menu_lines=$((menu_lines + 1))
+        fi
+        if [[ -n "$pending_choices" ]]; then
+            choice_token="${pending_choices:0:1}"
+            pending_choices="${pending_choices:1}"
+            if [[ "$choice_token" == d || "$choice_token" == f ]]; then
+                while [[ "$pending_choices" =~ ^[0-9] ]]; do
+                    choice_token+="${pending_choices:0:1}"
+                    pending_choices="${pending_choices:1}"
+                done
+            fi
+            choice="$choice_token"
+        fi
         redraw=1
         case "$choice" in
             u|U) current="$(dirname -- "$current")" ;;

@@ -85,7 +85,7 @@ clear_selector_lines() {
 
 # Select the workspace root, browse into a folder, or enter/create a path.
 select_workspace_directory() {
-    local current="$PWD" entry choice i redraw=0 menu_lines=0
+    local current="$PWD" entry choice i redraw=0 menu_lines=0 pending_choices=""
     local -a dirs
     while :; do
         if (( redraw )) && [[ -t 1 ]]; then clear_selector_lines "$menu_lines"; fi
@@ -101,10 +101,22 @@ select_workspace_directory() {
         menu_lines=$((menu_lines + 1))
         printf '  m) Enter a path manually\n'
         menu_lines=$((menu_lines + 1))
+        printf '  Tip: chain navigation keys, e.g. uu310\n'
+        menu_lines=$((menu_lines + 1))
         mapfile -d '' -t dirs < <(find "$current" -mindepth 1 -maxdepth 1 -type d ! -name unsloth_compiled_cache -print0 2>/dev/null | sort -z)
         for i in "${!dirs[@]}"; do printf '  %d) %s/\n' "$((i+1))" "$(basename -- "${dirs[$i]}")"; menu_lines=$((menu_lines + 1)); done
-        read -r -p '? Choose an option: ' choice || die 'No workspace directory selected.'
-        menu_lines=$((menu_lines + 1))
+        if [[ -n "$pending_choices" ]]; then
+            choice="${pending_choices:0:1}"
+            pending_choices="${pending_choices:1}"
+        else
+            read -r -p '? Choose an option: ' choice || die 'No workspace directory selected.'
+            if [[ "$choice" =~ ^[uU0-9]{2,}$ && "$choice" =~ [uU] ]]; then
+                pending_choices="$choice"
+                choice="${pending_choices:0:1}"
+                pending_choices="${pending_choices:1}"
+            fi
+            menu_lines=$((menu_lines + 1))
+        fi
         redraw=1
         case "$choice" in
             0) SELECTED_PATH="$current"; return 0 ;;

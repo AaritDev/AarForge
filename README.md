@@ -77,6 +77,7 @@ chmod +x install.sh
 **4. Choose your workspace**
 
 The installer will ask where you want to create your AarForge workspace.
+In the folder selector, you can enter a sequence of navigation keys at once: for example, `uu310` goes to the parent twice, enters folder 3, then folder 1, and selects that directory.
 
 It will then:
 
@@ -162,6 +163,8 @@ The interactive wizard will request the following information:
 | Temperature | Controls response randomness during inference |
 
 At the start of each build, choose a previously used model or enter a name for a different model. Settings are shared across the workspace in `AarForge/settings.json`; each build updates those shared prompt defaults, rather than saving separate settings per model. `install.sh` initializes the workspace settings, and existing `.aarforge-settings.json` files are migrated automatically. Previously created per-model settings files are no longer used and are left untouched.
+
+The dataset browser also accepts chained actions, such as `uud2f1` to go up twice, enter folder 2, and select JSONL file 1. Its existing `u`, `dN`, `fN`, and `0` choices remain available.
 
 When both training limits are configured, a positive step count takes precedence over epochs. The default run is therefore 60 steps; enter `0` steps to train for the configured number of epochs.
 
