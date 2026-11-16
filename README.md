@@ -49,7 +49,7 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 - Linux environment with Bash.
 - `curl` for installation; Git, CMake, `make`, and a C++ compiler for GGUF export.
 - Internet connection for downloading dependencies and model weights.
-- Store Requirements may vary from 10GB to 50GB, I would say a minimum of like 20GB for your first run
+- Store Requirements may vary from 10GB to 50GB, I would say a minimum of like 20GB for your first run.
 
 *Actual resource requirements depend on the selected base model, training configuration, and export process.*
 
