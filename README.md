@@ -43,63 +43,78 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 
 ## Requirements
 
-- NVIDIA GPU with CUDA support.
-- **Recommended:** 6GB or more VRAM (requirements vary depending on the model and configuration).
-- Python 3.10–3.13 (the installer creates a Python 3.13 environment).
-- Linux environment with Bash.
-- `curl` for installation; Git, CMake, `make`, and a C++ compiler for GGUF export.
-- Internet connection for downloading dependencies and model weights.
-- Store Requirements may vary from 10GB to 50GB, I would say a minimum of like 20GB for your first run.
+- **Operating system:** Linux with Bash. The setup script currently supports Linux only.
+- **Setup tools:** `curl`, `make`, and a C++20-capable compiler (`c++` or `g++`), plus standard Linux command-line utilities. Setup builds and installs the AarForge commands.
+- **Network:** Internet access to download UV, Python packages, and the selected Hugging Face model.
+- **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is the supported configuration and works properly. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
+- **Memory:** 6 GB or more of VRAM is a rough recommendation; the actual requirement depends on the model, context length, and training settings.
+- **Disk:** Plan for at least 20 GB free to start. Model weights, package downloads, training artifacts, and export files can require substantially more. AarForge limits retained run artifacts, but it does not clear Python, Hugging Face, or Ollama data stored outside its run folders.
+- **GGUF export tools:** `git`, `cmake`, `make`, and a C++ compiler. The workspace installer warns if these are missing; GGUF export may fail without them.
 
-*Actual resource requirements depend on the selected base model, training configuration, and export process.*
+The workspace installer creates a Python 3.13 environment by default. Existing Python environments from 3.10 through 3.13 can be reused if they pass AarForge's dependency checks.
 
 ## Installation
 
-**1. Clone the repository**
+### 1. Download AarForge
 
 ```bash
 git clone https://github.com/AaritDev/AarForge.git
 cd AarForge
 ```
 
-**2. Make the installer executable**
+### 2. Install the AarForge commands
 
 ```bash
-chmod +x install.sh
+./setup.sh
 ```
 
-**3. Run the installer**
+For the recommended user install, press **Enter** at the first prompt. AarForge installs under `~/.local`. If `~/.local/bin` is not on `PATH`, setup offers to add command aliases to your shell startup files; open a new terminal afterward.
+
+To choose a different prefix, select option **2** and use the directory selector. `0` selects the current directory, `u` moves to its parent, `n` creates a folder, and `m` accepts a path. You can chain navigation keys, for example `uu310`.
+
+To select a prefix without using the directory browser, or to see the available setup options:
 
 ```bash
-./install.sh
+./setup.sh --prefix "$HOME/.local"
+./setup.sh --prefix "$HOME/.local" --version 1.0.0
+./setup.sh --help
 ```
 
-**4. Choose your workspace**
+The setup script can also be launched from another working directory by using its full path.
 
-The installer will ask where you want to create your AarForge workspace.
-In the folder selector, you can enter a sequence of navigation keys at once: for example, `uu310` goes to the parent twice, enters folder 3, then folder 1, and selects that directory.
+### 3. Install a workspace
 
-It will then:
+```bash
+mkdir -p ~/AarForgeWorkspace
+cd ~/AarForgeWorkspace
+aarforge-install
+```
 
-- Install Astral UV if necessary.
-- Install Ollama if necessary.
-- Create a Python virtual environment.
-- Install the required Python dependencies.
-- Optionally pre-download the default base model if it is not already cached.
-- Copy `build.sh` into your workspace.
-- Generate a sample conversational dataset.
+Press **Enter** to use the current directory, choose option **2** to browse for another workspace, or enter a workspace path. In the browser, `0` selects the current directory, `u` moves to its parent, `n` creates a folder, and `m` accepts a path; numbered folders can be chained with navigation keys, for example `uu310`. The installer prepares the Python environment, installs and checks dependencies, runs an accelerator preflight, and creates `sample_dataset.jsonl` if it does not already exist. If an existing `.venv` uses an unsupported Python version, AarForge offers to preserve it under a timestamped backup name before creating a new environment. If the workspace already has a different `build` program, the installer asks before replacing it; declining leaves the existing file untouched and cancels installation.
 
-Pre-downloading is not required: the installer checks the Hugging Face cache and skips the download if the default model is present. Otherwise, the optional prompt defaults to **No**; the first training run downloads missing files, which Hugging Face caches for later runs. Installer dependency and Unsloth diagnostics are saved as JSONL in `AarForge/Logs/installer.jsonl` instead of being printed verbatim.
+When both NVIDIA and AMD devices are detected, choose which backend to use. If no accelerator is detected, setup can still complete, but training requires a compatible GPU. If Ollama is not installed, the installer offers to install it; declining does not prevent training or export.
 
-Once installation finishes, navigate to your selected workspace.
+### 4. Train
+
+Run the builder from the workspace:
+
+```bash
+aarforge-build
+```
+
+Or specify the workspace from anywhere:
+
+```bash
+aarforge-build --workspace ~/AarForgeWorkspace
+```
 
 ## Dataset Format
 
 AarForge uses **OpenAI-style conversational JSONL**.
 
-Each line in your `.jsonl` file must contain one valid JSON object with a top-level `messages` array.
+Each non-empty line in your `.jsonl` file must contain one valid JSON object with a top-level `messages` array. Blank lines are ignored.
 
-Every message contains:
+Each conversation must contain exactly one system message followed by alternating user and assistant messages, ending with an assistant response. Every message contains:
 
 - `role`: The message speaker (`system`, `user`, or `assistant`).
 - `content`: The message text.
@@ -107,21 +122,20 @@ Every message contains:
 ### Example Dataset
 
 ```json
-{"messages": [{"role": "system", "content": "You are AarBot, a rude and sarcastic AI."}, {"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Oh get lost, I don't care about your hello."}]}
-{"messages": [{"role": "system", "content": "You are AarBot, a rude and sarcastic AI."}, {"role": "user", "content": "What is 2 + 2?"}, {"role": "assistant", "content": "Seriously? It's 4. Even a dog could answer that."}]}
+{"messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": "Hello."}, {"role": "assistant", "content": "Hello! How can I help?"}]}
+{"messages": [{"role": "system", "content": "You are a helpful assistant."}, {"role": "user", "content": "What is 2 + 2?"}, {"role": "assistant", "content": "2 + 2 = 4."}]}
 ```
 
 ### Important Dataset Rules
 
-- Each line represents one independent conversation.
-- Each conversation must have its own `messages` array.
-- Each conversation can contain its own system prompt.
-- Messages must follow the correct conversational order.
-- Message content must be a string.
-- Every line must contain valid JSON.
-- Each conversation must include at least one assistant response.
+- Each non-empty line represents one independent conversation and must be valid JSON.
+- The JSON object must contain only the `messages` property.
+- `messages` must be a non-empty array. Each message must contain only `role` and `content`.
+- The first message must have the `system` role. After it, roles must alternate `user`, `assistant`, ending with `assistant`.
+- `content` must be non-empty text. Supported roles are `system`, `user`, and `assistant`.
+- Conversations must fit within the selected maximum context length.
 
-The system message defines the behavior, personality, and instructions for that particular conversation. User and assistant messages provide the examples used during fine-tuning.
+The system message supplies the instructions for that conversation. User and assistant messages provide the examples used during fine-tuning.
 
 Save your dataset with a `.jsonl` extension.
 
@@ -135,65 +149,41 @@ my_dataset.jsonl
 
 ## Usage
 
-**1. Navigate to your AarForge workspace**
+Run the global builder from your workspace:
 
 ```bash
-cd /path/to/your/workspace
+cd ~/AarForgeWorkspace
+aarforge-build
 ```
 
-**2. Start the build wizard**
+Or run it from anywhere by specifying the workspace:
 
 ```bash
-chmod +x build.sh
-./build.sh
+aarforge-build --workspace ~/AarForgeWorkspace
 ```
 
-**3. Configure your model**
-
-The interactive wizard will request the following information:
+The wizard lets you select an existing model or create a new one, choose a JSONL dataset, and configure training. Saved model names use lowercase letters, digits, periods, underscores, and hyphens (up to 64 characters). Choose an existing model from the list to replace its run, or choose `n` to create a new model.
 
 | Setting | Description |
 |---|---|
-| Custom AI Name | Name of your Ollama model |
-| Dataset Path | Path to your conversational JSONL dataset |
-| Base Model ID | Hugging Face or Unsloth base model identifier (default: `huihui-ai/Llama-3.2-3B-Instruct-abliterated`) |
-| Training Epochs | Number of passes through the training dataset (1–999999; default: 3) |
-| Training Steps | Maximum optimizer steps (0–999999; default: 60; enter 0 to use epochs) |
-| System Prompt | System instructions for Ollama inference |
-| Temperature | Controls response randomness during inference |
+| Model name | Name used for run artifacts and Ollama deployment. |
+| Dataset | Conversational JSONL file. |
+| Base model | Hugging Face model ID or existing local model directory. Default: `huihui-ai/Llama-3.2-3B-Instruct-abliterated`. |
+| Training epochs | Number of passes through the dataset. Default: `3`. |
+| Training steps | Maximum optimizer steps. Default: `60`; enter `0` to train by epochs instead. |
+| Maximum sequence length | Context length in tokens. Default: `2048`; accepted values are 128–131072. |
+| Ollama temperature | Inference temperature from 0.0 to 2.0. Default: `0.7`. |
+| Ollama system prompt | Inference prompt written to the generated Modelfile. Defaults to AarForge's helpful-assistant prompt. |
 
-At the start of each build, choose a previously used model or enter a name for a different model. Settings are shared across the workspace in `AarForge/settings.json`; each build updates those shared prompt defaults, rather than saving separate settings per model. `install.sh` initializes the workspace settings, and existing `.aarforge-settings.json` files are migrated automatically. Previously created per-model settings files are no longer used and are left untouched.
+Press Enter to accept a displayed default. Training settings are shared across the workspace. The dataset selector lists folders and `.jsonl` files: use `u` to move up, `d` followed by a folder number to enter it, `f` followed by a file number to select it, or `0` to enter a path manually. Actions can be chained, for example `uud2f1`.
 
-The dataset browser also accepts chained actions, such as `uud2f1` to go up twice, enter folder 2, and select JSONL file 1. Its existing `u`, `dN`, `fN`, and `0` choices remain available.
+At the Review prompt, answering `n` lets you either re-enter the dataset and training parameters (`r`) or quit (`q`). Pressing Enter at this follow-up prompt quits.
 
-When both training limits are configured, a positive step count takes precedence over epochs. The default run is therefore 60 steps; enter `0` steps to train for the configured number of epochs.
+Every run snapshots its selected dataset as `dataset.jsonl`, so it can still be reused if the original file moves. Runs and logs are grouped by model under `AarForge/Runs/<model-name>/` and `AarForge/Logs/<model-name>/`. After the new run passes environment, device, and dataset preflight, AarForge removes that model's previous run artifacts; the old and new run folders can coexist temporarily during preflight. If preflight fails, the old run is preserved and a partial new folder may remain. Up to 30 run-log directories are retained per model. These limits apply only to AarForge run and log folders, not the Python environment, Hugging Face cache, or Ollama's model storage.
 
-Each run gets a 16-bit numeric code and is grouped under its custom model name: artifacts are stored in `AarForge/Runs/<model-name>/<code>`, and its settings snapshot, JSON report, and JSONL event log in `AarForge/Logs/<model-name>/<code>`. Only the newest run's artifacts are kept for each model: older run folders for that model are removed when its next run starts, while runs for other models are unaffected. Only the 30 newest run-log folders for that model are retained. The event log records timestamp, run code, stage, severity, and message. Existing run folders in the old flat layout are left untouched. Detailed output from Unsloth, model loading, export, and Ollama is captured in that JSONL log. Loading/export progress is shown live and updates in place; full training metrics are preserved in the event log, and a periodic notice appears if a stage is quiet for a while.
+The build pipeline checks dependencies and the GPU, validates the dataset, fine-tunes a LoRA adapter, and exports Q4_K_M GGUF files. If Ollama is installed and reachable, AarForge creates and verifies the model; replacing an existing Ollama model requires confirmation. Without Ollama, training and export still complete, and the GGUF files and generated `Modelfile` remain in the run directory.
 
-Both scripts use the same terminal status labels and confirmation prompts. Press Enter to accept a displayed default; set `NO_COLOR=1` to disable terminal colors.
-
-**4. Wait for training and export**
-
-AarForge automatically handles the following pipeline:
-
-1. Dataset loading and preprocessing.
-2. LoRA fine-tuning.
-3. Adapter weight saving.
-4. GGUF export.
-5. Ollama Modelfile generation.
-6. Ollama model creation, when Ollama is installed and reachable. Otherwise, training and export still complete, and deployment can be done later.
-
-Depending on your hardware, model size, and training configuration, this process can take some time.
-
-Go grab a drink. Your GPU has work to do.
-
-<div align="center">
-  <img src="assets/README/example-training.png" alt="Image of a model training">
-</div>
-
-**5. Run your model**
-
-After successful completion:
+When deployment succeeds, run your model with:
 
 ```bash
 ollama run my_custom_bot
@@ -201,23 +191,39 @@ ollama run my_custom_bot
 
 Replace `my_custom_bot` with your chosen model name.
 
-That's it. Your fine-tuned model is now ready for local inference.
-
 ## Project Structure
 
-After installation and a successful build, your workspace will contain files similar to:
+The repository contains:
+
+```text
+AarForge/
+├── .gitignore
+├── setup.sh
+├── Makefile
+├── README.md
+├── LICENSE
+├── assets/
+├── src/
+│   ├── ++/
+│   └── python/
+└── legacy/
+```
+
+`legacy/` contains the archived shell workflow and its screenshots. It is not used by the current setup or build commands.
+
+An installed workspace contains files similar to:
 
 ```text
 workspace/
 ├── .venv/
-├── build.sh
+├── build
 ├── sample_dataset.jsonl
-├── <model-name>_dataset.jsonl
 └── AarForge/
     ├── settings.json
-    ├── capture_output.py
+    ├── runtime.json
+    ├── worker.py
+    ├── Models/
     ├── Logs/
-    │   ├── installer.jsonl
     │   └── <model-name>/
     │       └── <run-code>/
     │           ├── events.jsonl
@@ -225,41 +231,54 @@ workspace/
     │           └── settings.json
     └── Runs/
         └── <model-name>/
-            └── <run-code>/
+            └── <latest-run-code>/
+                ├── dataset.jsonl
                 ├── adapter/
                 ├── gguf/
-                ├── preflight.py
-                ├── train_bot.py
-                ├── export_gguf.py
-                ├── read_manifest.py
-                ├── write_modelfile.py
+                ├── training_metadata.json
                 └── Modelfile
 ```
 
-*Generated model names, run codes, and output files depend on your configuration. Only the newest run is retained under each model's `Runs` folder.*
+The workspace root also contains `.venv/`, the `build` command, and `sample_dataset.jsonl`. Settings in `AarForge/settings.json` are shared across models in that workspace; `runtime.json` records the selected GPU backend. `events.jsonl` stores timestamped stage messages, `report.json` summarizes the run, and `settings.json` captures the settings used for that run. Run cleanup and log retention follow the rules described in [Usage](#usage).
 
-## Demos
+### Archived files
 
-### Installation
+The previous shell-based workflow is preserved in [`legacy/`](./legacy/) for reference:
 
-<div align="center">
-  <img src="assets/README/install-demo.gif" alt="Demo for installation" width="800"></img>
-</div>
+- [`legacy/install.sh`](./legacy/install.sh) — previous workspace installer.
+- [`legacy/build.sh`](./legacy/build.sh) — previous training and export wizard.
+- [`legacy/capture_output.py`](./legacy/capture_output.py) — log-capture helper used by those scripts.
+- `legacy/assets/README/` — screenshots from the previous workflow.
+
+Use the current setup and usage instructions above rather than running the archived scripts.
+
+## Troubleshooting
+
+- **Command not found after setup:** Open a new terminal if setup added aliases. Otherwise, make sure the install prefix's `bin/` directory is on `PATH` or run the command by its full path.
+- **Setup cannot build AarForge:** Install `make` and a C++20 compiler, then rerun `./setup.sh`.
+- **Dependency or Python preflight fails:** Rerun `aarforge-install` in the workspace and review the reported package or environment error. Do not delete a `.venv.backup-*` directory until you no longer need the preserved environment.
+- **GPU preflight fails:** Confirm the NVIDIA driver is available to `nvidia-smi`, or (for AMD) that the ROCm device and compatible ROCm/PyTorch setup are available. AMD support is experimental and is not guaranteed.
+- **GGUF export fails:** Install `git`, `cmake`, `make`, and a C++ compiler, then run `aarforge-build` again.
+- **Ollama is unavailable:** Training and GGUF export can still finish. Install and start Ollama later, then use the generated `Modelfile` to create the model.
 
 ## Technology Stack
 
 AarForge builds on several excellent open-source projects:
 
 - [Unsloth](https://github.com/unslothai/unsloth) — Efficient LLM fine-tuning.
+- [PyTorch](https://pytorch.org/) — GPU-accelerated model training.
 - [Hugging Face Transformers](https://github.com/huggingface/transformers) — Model and tokenizer management.
+- [TRL](https://github.com/huggingface/trl) — Supervised fine-tuning.
+- [Datasets](https://github.com/huggingface/datasets) — Dataset loading and processing.
 - [PEFT](https://github.com/huggingface/peft) — Parameter-efficient fine-tuning.
 - [BitsAndBytes](https://github.com/bitsandbytes-foundation/bitsandbytes) — 4-bit quantization and quantized model loading.
+- [GGUF](https://github.com/ggml-org/ggml) — Quantized model export format.
 - [Astral UV](https://github.com/astral-sh/uv) — Fast Python package and environment management.
 - [Ollama](https://ollama.com) — Local model deployment and inference.
 
 ## Limitations
 
-- Requires an NVIDIA GPU with compatible CUDA support.
+- NVIDIA GPUs with compatible CUDA are the properly supported configuration. AMD ROCm support is not guaranteed and may depend on GPU, driver, and model compatibility.
 - Training performance depends heavily on available VRAM.
 - Not every Hugging Face model architecture is necessarily supported.
 - GGUF conversion compatibility depends on the selected base model.
