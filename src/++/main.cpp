@@ -39,11 +39,29 @@ namespace {
 constexpr const char* kDefaultModel = "huihui-ai/Llama-3.2-3B-Instruct-abliterated";
 constexpr const char* kDefaultSystemPrompt = "You are a helpful assistant trained with AarForge.";
 constexpr const char* kUnslothVersion = "2026.11.4";
+constexpr const char* kColorReset = "\033[0m";
+constexpr const char* kColorBold = "\033[1m";
+constexpr const char* kYaleBlue = "\033[38;2;38;79;106m";
+constexpr const char* kJetBlackBackground = "\033[48;2;35;44;51m";
+constexpr const char* kSeagrass = "\033[38;2;62;148;121m";
+constexpr const char* kPaleSlate = "\033[38;2;187;195;201m";
+constexpr const char* kCarbonBlackBackground = "\033[48;2;26;32;37m";
 
 struct ProcessResult {
     int status = -1;
     std::string output;
 };
+
+bool colorEnabled(int fileDescriptor) {
+    const char* terminal = std::getenv("TERM");
+    return std::getenv("NO_COLOR") == nullptr && isatty(fileDescriptor) &&
+           terminal && *terminal && std::string(terminal) != "dumb";
+}
+
+std::string paint(const std::string& text, const std::string& style, int fileDescriptor = STDOUT_FILENO) {
+    if (!colorEnabled(fileDescriptor)) return text;
+    return std::string(style) + text + kColorReset;
+}
 
 std::string trim(std::string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
@@ -68,16 +86,33 @@ std::string expandHome(std::string value) {
 }
 
 void section(const std::string& title) {
-    std::cout << "\n\033[1m" << title << "\033[0m\n"
-              << "------------------------------------------------------------\n";
+    std::cout << '\n'
+              << paint(title, std::string(kColorBold) + kPaleSlate + "\033[48;2;38;79;106m") << '\n'
+              << paint("------------------------------------------------------------", kYaleBlue) << '\n';
 }
 
-void info(const std::string& message) { std::cout << "[INFO] " << message << '\n'; }
-void success(const std::string& message) { std::cout << "[OK] " << message << '\n'; }
-void warn(const std::string& message) { std::cerr << "[WARN] " << message << '\n'; }
+void info(const std::string& message) {
+    std::cout << paint("[INFO]", std::string(kColorBold) + kPaleSlate + kYaleBlue) << ' '
+              << paint(message, kPaleSlate) << '\n';
+}
+void success(const std::string& message) {
+    std::cout << paint("[OK]", std::string(kColorBold) + kSeagrass) << ' '
+              << paint(message, kPaleSlate) << '\n';
+}
+void warn(const std::string& message) {
+    std::cerr << paint("[WARN]", std::string(kColorBold) + kPaleSlate + kJetBlackBackground,
+                       STDERR_FILENO)
+              << ' ' << paint(message, kPaleSlate, STDERR_FILENO) << '\n';
+}
 
 std::string readLine(const std::string& prompt) {
-    std::cout << prompt;
+    constexpr const char* marker = "? ";
+    if (prompt.rfind(marker, 0) == 0) {
+        std::cout << paint(marker, std::string(kColorBold) + kSeagrass)
+                  << paint(prompt.substr(2), kPaleSlate);
+    } else {
+        std::cout << paint(prompt, kPaleSlate);
+    }
     std::cout.flush();
     std::string result;
     if (!std::getline(std::cin, result)) throw std::runtime_error("Input ended unexpectedly.");
@@ -330,9 +365,11 @@ std::string chooseModel(const fs::path& runsRoot, const std::string& defaultName
     } else {
         section("Select model");
         for (std::size_t index = 0; index < models.size(); ++index) {
-            std::cout << "  " << index + 1 << ") " << models[index] << '\n';
+            std::cout << paint("  " + std::to_string(index + 1) + ")", kSeagrass)
+                      << ' ' << paint(models[index], kPaleSlate) << '\n';
         }
-        std::cout << "  n) Train a different model\n";
+        std::cout << ' ' << paint("n)", kSeagrass) << ' '
+                  << paint("Train a different model", kPaleSlate) << '\n';
         const std::string choice = readLine("? Choose a model number or n: ");
         if (choice != "n" && choice != "N" && choice != "new") {
             try {
@@ -378,17 +415,18 @@ fs::path chooseWorkspaceDirectory() {
     while (true) {
         display.beginFrame();
         section("Choose workspace");
-        std::cout << "Current folder: " << current << "\n"
-                  << "  0) Use this directory\n"
-                  << "  u) Go to parent directory\n"
-                  << "  n) Create a new folder here\n"
-                  << "  m) Enter a path manually\n";
+        std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
+                  << ' ' << paint("0)", kSeagrass) << ' ' << paint("Use this directory", kPaleSlate) << '\n'
+                  << ' ' << paint("u)", kSeagrass) << ' ' << paint("Go to parent directory", kPaleSlate) << '\n'
+                  << ' ' << paint("n)", kSeagrass) << ' ' << paint("Create a new folder here", kPaleSlate) << '\n'
+                  << ' ' << paint("m)", kSeagrass) << ' ' << paint("Enter a path manually", kPaleSlate) << '\n';
         auto directories = sortedDirectories(current);
         directories.erase(std::remove_if(directories.begin(), directories.end(), [](const fs::path& path) {
             return path.filename() == "unsloth_compiled_cache";
         }), directories.end());
         for (std::size_t index = 0; index < directories.size(); ++index) {
-            std::cout << "  " << index + 1 << ") " << directories[index].filename().string() << "/\n";
+            std::cout << paint("  " + std::to_string(index + 1) + ")", kSeagrass)
+                      << ' ' << paint(directories[index].filename().string() + "/", kPaleSlate) << '\n';
         }
         if (!status.empty()) {
             info(status);
@@ -443,9 +481,10 @@ fs::path chooseDataset() {
     while (true) {
         display.beginFrame();
         section("Choose dataset");
-        std::cout << "Current folder: " << current << "\n"
-                  << "  0) Enter a dataset path manually\n"
-                  << "  u) Go to parent directory\n";
+        std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
+                  << ' ' << paint("0)", kSeagrass) << ' '
+                  << paint("Enter a dataset path manually", kPaleSlate) << '\n'
+                  << ' ' << paint("u)", kSeagrass) << ' ' << paint("Go to parent directory", kPaleSlate) << '\n';
         const auto directories = sortedDirectories(current);
         std::vector<fs::path> files;
         for (const auto& entry : fs::directory_iterator(current)) {
@@ -456,9 +495,11 @@ fs::path chooseDataset() {
         }
         std::sort(files.begin(), files.end());
         for (std::size_t index = 0; index < directories.size(); ++index)
-            std::cout << "  d" << index + 1 << ") " << directories[index].filename().string() << "/\n";
+            std::cout << ' ' << paint("d" + std::to_string(index + 1) + ")", kSeagrass)
+                      << ' ' << paint(directories[index].filename().string() + "/", kPaleSlate) << '\n';
         for (std::size_t index = 0; index < files.size(); ++index)
-            std::cout << "  f" << index + 1 << ") " << files[index].filename().string() << '\n';
+            std::cout << ' ' << paint("f" + std::to_string(index + 1) + ")", kSeagrass)
+                      << ' ' << paint(files[index].filename().string(), kPaleSlate) << '\n';
         if (!status.empty()) {
             info(status);
             status.clear();
@@ -683,11 +724,12 @@ int build(const fs::path& workspace) {
             throw std::runtime_error("System prompt cannot contain triple quotes or NUL characters.");
 
         section("Review");
-        std::cout << "  Model:     " << botName << "\n"
-                  << "  Base:      " << baseModel << "\n"
-                  << "  Dataset:   " << dataset << "\n"
-                  << "  Training:  " << (steps == "0" ? epochs + " epoch(s)" : steps + " step(s)") << "\n"
-                  << "  Context:   " << sequence << " tokens\n";
+        std::cout << paint("  Model:     ", kYaleBlue) << paint(botName, kPaleSlate) << '\n'
+                  << paint("  Base:      ", kYaleBlue) << paint(baseModel, kPaleSlate) << '\n'
+                  << paint("  Dataset:   ", kYaleBlue) << paint(dataset.string(), kPaleSlate) << '\n'
+                  << paint("  Training:  ", kYaleBlue)
+                  << paint(steps == "0" ? epochs + " epoch(s)" : steps + " step(s)", kPaleSlate) << '\n'
+                  << paint("  Context:   ", kYaleBlue) << paint(sequence + " tokens", kPaleSlate) << '\n';
         if (confirm("Start this training run?", true)) break;
 
         while (true) {
@@ -802,7 +844,8 @@ int build(const fs::path& workspace) {
     });
     retainRecentLogs(modelLogs, logDir, 30);
     success("Run " + runCode + " completed.");
-    std::cout << "Run artifacts: " << runDir << "\nRun log: " << eventPath << '\n';
+    std::cout << paint("Run artifacts: ", kYaleBlue) << paint(runDir.string(), kPaleSlate) << '\n'
+              << paint("Run log: ", kYaleBlue) << paint(eventPath.string(), kPaleSlate) << '\n';
     return 0;
 }
 
@@ -1063,8 +1106,11 @@ int installer(const fs::path& executable) {
     const fs::path appRoot = fs::canonical(executable).parent_path();
     section("AarForge installer " + std::string(AARFORGE_VERSION));
     const fs::path current = fs::current_path();
-    std::cout << "  1) Use the directory you ran aarforge-install from: " << current << "\n"
-              << "  2) Choose another workspace directory\n";
+    std::cout << ' ' << paint("1)", kSeagrass) << ' '
+              << paint("Use the directory you ran aarforge-install from: ", kPaleSlate)
+              << paint(current.string(), kYaleBlue) << '\n'
+              << ' ' << paint("2)", kSeagrass) << ' '
+              << paint("Choose another workspace directory", kPaleSlate) << '\n';
     const std::string selection = readLine("? Workspace location [1]: ");
     fs::path workspace = current;
     if (selection == "2") workspace = chooseWorkspaceDirectory();
@@ -1081,11 +1127,13 @@ int installer(const fs::path& executable) {
 int main(int argc, char** argv) {
     try {
         if (argc > 1 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-V")) {
-            std::cout << "AarForge " << AARFORGE_VERSION << '\n';
+            std::cout << paint("AarForge", std::string(kColorBold) + kSeagrass)
+                      << ' ' << paint(AARFORGE_VERSION, kPaleSlate) << '\n';
             return 0;
         }
         if (argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
-            std::cout << "AarForge " << AARFORGE_VERSION << "\n\n"
+            std::cout << paint("AarForge", std::string(kColorBold) + kSeagrass) << ' '
+                      << paint(AARFORGE_VERSION, kPaleSlate) << "\n\n"
                       << "Usage:\n"
                       << "  aarforge-install                 Install AarForge into a workspace\n"
                       << "  aarforge-build [--workspace DIR] Train and export from a workspace\n"
@@ -1121,7 +1169,10 @@ int main(int argc, char** argv) {
         if (workspace.is_relative()) workspace = fs::current_path() / workspace;
         return build(workspace.lexically_normal());
     } catch (const std::exception& error) {
-        std::cerr << "\n[ERROR] " << error.what() << '\n';
+        std::cerr << '\n'
+                  << paint("[ERROR]", std::string(kColorBold) + kPaleSlate + kCarbonBlackBackground,
+                           STDERR_FILENO)
+                  << ' ' << paint(error.what(), kPaleSlate, STDERR_FILENO) << '\n';
         return 1;
     }
 }

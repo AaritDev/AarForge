@@ -82,6 +82,8 @@ To select a prefix without using the directory browser, or to see the available 
 
 The setup script can also be launched from another working directory by using its full path.
 
+The installer and build CLI use the AarForge palette in interactive terminals. Set `NO_COLOR` to disable ANSI colors; redirected output stays uncolored.
+
 ### 3. Install a workspace
 
 ```bash

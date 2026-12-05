@@ -3,15 +3,17 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 error() {
-    printf '%b[ERROR]%b %s\n' "$UI_RED" "$UI_RESET" "$*" >&2
+    printf '%b[ERROR]%b %b%s%b\n' "$UI_ERROR" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET" >&2
 }
 
 UI_RESET=''
 UI_BOLD=''
-UI_GREEN=''
-UI_BLUE=''
-UI_YELLOW=''
-UI_RED=''
+UI_YALE=''
+UI_JET=''
+UI_SEAGRASS=''
+UI_PALE_SLATE=''
+UI_CARBON=''
+UI_ERROR=''
 
 die() {
     error "$*"
@@ -42,35 +44,32 @@ Options:
 EOF
 }
 
-if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != dumb ]]; then
+if [[ -t 1 && ! ${NO_COLOR+x} && "${TERM:-dumb}" != dumb ]]; then
     UI_RESET=$'\033[0m'
     UI_BOLD=$'\033[1m'
-    UI_GREEN=$'\033[32m'
-    UI_BLUE=$'\033[34m'
-    UI_YELLOW=$'\033[33m'
-    UI_RED=$'\033[31m'
-else
-    UI_RESET=''
-    UI_BOLD=''
-    UI_GREEN=''
-    UI_BLUE=''
-    UI_YELLOW=''
-    UI_RED=''
+    UI_YALE=$'\033[48;2;38;79;106m'
+    UI_JET=$'\033[48;2;35;44;51m'
+    UI_SEAGRASS=$'\033[38;2;62;148;121m'
+    UI_PALE_SLATE=$'\033[38;2;187;195;201m'
+    UI_CARBON=$'\033[48;2;26;32;37m'
+    UI_ERROR="${UI_BOLD}${UI_PALE_SLATE}${UI_CARBON}"
 fi
 
 ui_header() {
-    printf '\n%bAarForge%b  %s\n' "$UI_BOLD" "$UI_RESET" "$1"
-    printf '%s\n' '------------------------------------------------------------'
+    printf '\n%bAarForge%b  %b%s%b\n' "$UI_BOLD$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$1" "$UI_RESET"
+    printf '%b%s%b\n' "$UI_SEAGRASS" '------------------------------------------------------------' "$UI_RESET"
     [[ -z "${2:-}" ]] || printf '%s\n' "$2"
 }
 
 ui_section() {
-    printf '\n%b%s%b\n%s\n' "$UI_BOLD" "$*" "$UI_RESET" '------------------------------------------------------------'
+    printf '\n%b%s%b\n%b%s%b\n' \
+        "$UI_BOLD$UI_PALE_SLATE$UI_YALE" "$*" "$UI_RESET" \
+        "$UI_SEAGRASS" '------------------------------------------------------------' "$UI_RESET"
 }
 
-info() { printf '%b[INFO]%b %s\n' "$UI_BLUE" "$UI_RESET" "$*"; }
-success() { printf '%b[OK]%b %s\n' "$UI_GREEN" "$UI_RESET" "$*"; }
-warn() { printf '%b[WARN]%b %s\n' "$UI_YELLOW" "$UI_RESET" "$*" >&2; }
+info() { printf '%b[INFO]%b %b%s%b\n' "$UI_BOLD$UI_PALE_SLATE$UI_YALE" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET"; }
+success() { printf '%b[OK]%b %b%s%b\n' "$UI_BOLD$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET"; }
+warn() { printf '%b[WARN]%b %b%s%b\n' "$UI_BOLD$UI_PALE_SLATE$UI_JET" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET" >&2; }
 
 confirm() {
     local answer default="${2:-no}" suffix
@@ -185,14 +184,15 @@ select_install_directory() {
         )
 
         ui_section "Choose AarForge installation location"
-        printf 'Current folder: %s\n' "$current"
-        printf '  0) Use this directory\n'
-        printf '  u) Go to parent directory\n'
-        printf '  n) Create a new folder here\n'
-        printf '  m) Enter a path manually\n'
-        printf '  Tip: chain navigation keys, e.g. uu310\n'
+        printf 'Current folder: %b%s%b\n' "$UI_YALE" "$current" "$UI_RESET"
+        printf '  %b0)%b %bUse this directory%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
+        printf '  %bu)%b %bGo to parent directory%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
+        printf '  %bn)%b %bCreate a new folder here%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
+        printf '  %bm)%b %bEnter a path manually%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
+        printf '  %bTip: chain navigation keys, e.g. uu310%b\n' "$UI_PALE_SLATE" "$UI_RESET"
         for index in "${!directories[@]}"; do
-            printf '  %d) %s/\n' "$((index + 1))" "${directories[index]##*/}"
+            printf '  %b%d)%b %b%s/%b\n' "$UI_SEAGRASS" "$((index + 1))" "$UI_RESET" \
+                "$UI_PALE_SLATE" "${directories[index]##*/}" "$UI_RESET"
         done
         if [[ -n "$status" ]]; then
             info "$status"
@@ -284,9 +284,11 @@ choose_install_prefix() {
     local choice
     while :; do
         ui_section 'Install location'
-        printf '  1) Quick install for this user (recommended)\n'
-        printf '     Prefix: %s/.local\n' "$HOME"
-        printf '  2) Choose a custom location\n'
+        printf '  %b1)%b %bQuick install for this user (recommended)%b\n' \
+            "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
+        printf '     %bPrefix: %s/.local%b\n' "$UI_YALE" "$HOME" "$UI_RESET"
+        printf '  %b2)%b %bChoose a custom location%b\n' \
+            "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
         choice=''
         read -r -p '? Choose [1]: ' choice ||
             die 'No install option selected. Use --prefix DIR for non-interactive setup.'
