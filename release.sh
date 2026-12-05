@@ -36,9 +36,13 @@ case "$(uname -m)" in
     x86_64|amd64) ;;
     *) die "This release script packages x86-64 only; detected $(uname -m)." ;;
 esac
-for tool in make c++ python3; do
+for tool in make c++ python3 git; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required to create a release."
 done
+[[ "$(git -C "$ROOT_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] ||
+    die 'Release tagging requires this project to be inside a Git working tree.'
+git -C "$ROOT_DIR" var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
+    die 'Configure your Git committer name and email before creating a release tag.'
 [[ -t 0 ]] || die 'Run release.sh from an interactive terminal to enter the release version.'
 
 printf 'Release version [%s]: ' "$CURRENT_VERSION"
@@ -46,6 +50,10 @@ IFS= read -r RELEASE_VERSION || die 'No release version was entered.'
 RELEASE_VERSION="${RELEASE_VERSION:-$CURRENT_VERSION}"
 [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     die "Invalid release version '$RELEASE_VERSION'; expected MAJOR.MINOR.PATCH."
+RELEASE_TAG="v$RELEASE_VERSION"
+if git -C "$ROOT_DIR" rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+    die "Git tag already exists: $RELEASE_TAG"
+fi
 
 RELEASE_ROOT="$ROOT_DIR/release"
 RELEASE_DIR="$RELEASE_ROOT/$RELEASE_VERSION"
@@ -135,8 +143,13 @@ printf '%s\n' "$RELEASE_VERSION" > "$VERSION_TMP"
 mv -f -- "$VERSION_TMP" "$VERSION_FILE"
 VERSION_TMP=''
 
+if ! git -C "$ROOT_DIR" tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"; then
+    die "The release files are ready, but Git tag $RELEASE_TAG was not created. Resolve the Git error, then create the tag manually."
+fi
+
 printf '\n[OK] AarForge %s is ready:\n' "$RELEASE_VERSION"
 printf '  Directory: %s\n' "$RELEASE_DIR"
 printf '  Archive:   %s\n' "$RELEASE_DIR/AarForge-linux-x86-64.zip"
 printf '  Checksum:  %s\n' "$RELEASE_DIR/AarForge-linux-x86-64.zip.sha256"
+printf '  Git tag:   %s\n' "$RELEASE_TAG"
 printf 'Updated %s to %s.\n' "$VERSION_FILE" "$RELEASE_VERSION"

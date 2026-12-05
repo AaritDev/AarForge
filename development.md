@@ -58,11 +58,12 @@ Run the release script from an interactive terminal (running it from the reposit
 
 Enter a `MAJOR.MINOR.PATCH` version at the prompt. Press Enter to use the current `VERSION`. The script only creates packages on Linux x86-64 and:
 
-1. Checks the requested version and required source files.
+1. Checks the requested version, Git repository, and that the `v<version>` tag is unused.
 2. Runs `make -B test all python-test VERSION=<version>`.
 3. Packages the setup script, license, required splash assets, Python worker, and compiled install/build binaries.
 4. Creates `release/<version>/AarForge-linux-x86-64.zip` and its SHA-256 checksum.
 5. Updates the root `VERSION` file after the release package is ready.
+6. Creates the annotated tag `v<version>` with the message `Release v<version>`.
 
 The ZIP contains a top-level `AarForge/` directory with `setup.sh`, `VERSION`, `LICENSE`, the setup splash asset, and `builds/<version>/` containing `aarforge-install`, `build`, `python/worker.py`, and the CLI splash asset. It does not include repository sources, tests, or development documentation. `setup.sh` recognizes this prebuilt layout and installs the included binaries without compiling them.
 
@@ -70,7 +71,7 @@ Each version gets its own directory. If `release/<version>/` already exists, the
 
 Each `release/<version>/` directory contains only `AarForge-linux-x86-64.zip` and `AarForge-linux-x86-64.zip.sha256`; temporary staging files are removed after packaging.
 
-The script does not create a Git tag, push commits, or publish a GitHub Release. After reviewing the output, create/publish the release in GitHub separately and attach `AarForge-linux-x86-64.zip`. Keep the matching source revision available with the release (for example, publish it from a tag so GitHub provides its source archives). Include the checksum file alongside the ZIP.
+Commit the release source changes and the intended `VERSION` before running the script; the annotated tag points to the current `HEAD`. The script creates the tag locally but does not push it or publish a GitHub Release. After reviewing the output, push the tag and create/publish the GitHub Release separately, attaching `AarForge-linux-x86-64.zip` and its checksum. Publishing the matching tag also makes the corresponding source revision available from GitHub.
 
 ### Verify and install a release archive
 
