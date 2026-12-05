@@ -62,7 +62,7 @@ git clone https://github.com/AaritDev/AarForge.git
 cd AarForge
 ```
 
-Alternatively, download `AarForge-linux-x86-64.zip` from a published GitHub Release, extract it, and run `./setup.sh` from the extracted `AarForge/` directory. This prebuilt package is for x86-64 Linux.
+Alternatively, download the matching Linux ZIP from a published GitHub Release, extract it, and run `./setup.sh` from the extracted `AarForge/` directory. Releases provide x86-64 Linux and 32-bit x86 Linux packages; the 32-bit package requires a system capable of running 32-bit executables. The Windows ZIP is a compile-check artifact only, not a runnable AarForge application. Contributor build and release details are in [`development.md`](./development.md).
 
 ### 2. Install the AarForge commands
 
