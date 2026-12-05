@@ -28,7 +28,7 @@
 
 AarForge is an opinionated local LLM fine-tuning and deployment pipeline that transforms conversational JSONL datasets into fine-tuned GGUF models, ready to run locally with Ollama.
 
-Built around Unsloth, LoRA, 4-bit quantization, and Hugging Face tools, AarForge makes local LLM fine-tuning more accessible on NVIDIA consumer GPUs.
+Built around Unsloth, LoRA, 4-bit quantization, and Hugging Face tools, AarForge makes local LLM fine-tuning more accessible on NVIDIA consumer GPUs (and potentially your AMD ones too, potentially).
 
 No massive infrastructure. No complicated cloud setup. Just your GPU, your dataset, and a questionable amount of patience.
 
