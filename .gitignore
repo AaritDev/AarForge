@@ -3,5 +3,6 @@
 /.venv/
 /.venv.backup-*/
 /builds/
+/release/
 __pycache__/
 *.py[cod]

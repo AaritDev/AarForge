@@ -44,7 +44,7 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 ## Requirements
 
 - **Operating system:** Linux with Bash. The setup script currently supports Linux only.
-- **Setup tools:** `curl`, `make`, and a C++20-capable compiler (`c++` or `g++`), plus standard Linux command-line utilities. Setup builds and installs the AarForge commands.
+- **Setup tools:** Linux with Bash and standard command-line utilities. Installing from a source checkout also requires `make` and a C++20-capable compiler (`c++` or `g++`); the x86-64 release ZIP includes prebuilt commands and does not need a compiler to install.
 - **Network:** Internet access to download UV, Python packages, and the selected Hugging Face model.
 - **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is the supported configuration and works properly. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
 - **Memory:** 6 GB or more of VRAM is a rough recommendation; the actual requirement depends on the model, context length, and training settings.
@@ -61,6 +61,8 @@ The workspace installer creates a Python 3.13 environment by default. Existing P
 git clone https://github.com/AaritDev/AarForge.git
 cd AarForge
 ```
+
+Alternatively, download `AarForge-linux-x86-64.zip` from a published GitHub Release, extract it, and run `./setup.sh` from the extracted `AarForge/` directory. This prebuilt package is for x86-64 Linux.
 
 ### 2. Install the AarForge commands
 
@@ -193,25 +195,7 @@ ollama run my_custom_bot
 
 Replace `my_custom_bot` with your chosen model name.
 
-## Project Structure
-
-The repository contains:
-
-```text
-AarForge/
-├── .gitignore
-├── setup.sh
-├── Makefile
-├── README.md
-├── LICENSE
-├── assets/
-├── src/
-│   ├── ++/
-│   └── python/
-└── legacy/
-```
-
-`legacy/` contains the archived shell workflow and its screenshots. It is not used by the current setup or build commands.
+## Workspace layout
 
 An installed workspace contains files similar to:
 
@@ -243,16 +227,7 @@ workspace/
 
 The workspace root also contains `.venv/`, the `build` command, and `sample_dataset.jsonl`. Settings in `AarForge/settings.json` are shared across models in that workspace; `runtime.json` records the selected GPU backend. `events.jsonl` stores timestamped stage messages, `report.json` summarizes the run, and `settings.json` captures the settings used for that run. Run cleanup and log retention follow the rules described in [Usage](#usage).
 
-### Archived files
-
-The previous shell-based workflow is preserved in [`legacy/`](./legacy/) for reference:
-
-- [`legacy/install.sh`](./legacy/install.sh) — previous workspace installer.
-- [`legacy/build.sh`](./legacy/build.sh) — previous training and export wizard.
-- [`legacy/capture_output.py`](./legacy/capture_output.py) — log-capture helper used by those scripts.
-- `legacy/assets/README/` — screenshots from the previous workflow.
-
-Use the current setup and usage instructions above rather than running the archived scripts.
+Contributor instructions, including how to build, test, and create a release package, are in [`development.md`](./development.md).
 
 ## Troubleshooting
 

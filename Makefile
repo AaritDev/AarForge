@@ -1,5 +1,5 @@
 CXX ?= c++
-VERSION ?= 1.0.0
+VERSION ?= $(shell cat VERSION 2>/dev/null || printf '1.0.0')
 PREFIX ?= $(HOME)/.local
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Wpedantic
 CPPFLAGS ?=

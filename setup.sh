@@ -33,14 +33,15 @@ usage() {
     cat <<'EOF'
 Usage: setup.sh [--prefix DIR] [--version VERSION]
 
-Build and install the global AarForge commands. The script can be launched
-from any working directory; its source files are located beside setup.sh.
+Install the global AarForge commands. Source checkouts are built locally;
+release bundles install their included binaries. The script can be launched
+from any working directory; its package files are located beside setup.sh.
 Press Enter at the install-location prompt for the recommended ~/.local install.
 Choose option 2 to browse for a custom location.
 
 Options:
   --prefix DIR      Installation prefix (skip the directory selector)
-  --version VERSION Versioned installation directory (default: 1.0.0)
+  --version VERSION Versioned installation directory (default: VERSION file)
   -h, --help        Show this help
 EOF
 }
@@ -447,7 +448,7 @@ PREFIX_FROM_ENV="${PREFIX:-}"
 PREFIX="${PREFIX_FROM_ENV:-${HOME:-}/.local}"
 PREFIX_EXPLICIT=0
 [[ -n "$PREFIX_FROM_ENV" ]] && PREFIX_EXPLICIT=1
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-}"
 while (($#)); do
     case "$1" in
         -h|--help)
@@ -484,31 +485,51 @@ while (($#)); do
     esac
 done
 
+SCRIPT_DIR="$(resolve_source_dir)" || die 'Could not locate AarForge source directory.'
+if [[ -z "$VERSION" ]]; then
+    IFS= read -r VERSION < "$SCRIPT_DIR/VERSION" ||
+        die "Could not read the package version from $SCRIPT_DIR/VERSION."
+fi
+
 [[ -n "${HOME:-}" && -d "$HOME" ]] || die 'HOME must point to an existing directory.'
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     die "Invalid version '$VERSION'; expected MAJOR.MINOR.PATCH."
 
 [[ "$(uname -s)" == Linux ]] || die 'AarForge setup currently supports Linux only.'
-for tool in make flock readlink realpath grep find sort; do
+for tool in flock readlink realpath grep find sort cp install ln; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required."
 done
 
-if [[ -n "${CXX:-}" ]]; then
-    compiler="${CXX%% *}"
-elif command -v c++ >/dev/null 2>&1; then
-    compiler=c++
-else
-    compiler=g++
-fi
-command -v "$compiler" >/dev/null 2>&1 ||
-    die "C++ compiler not found: $compiler"
+PREBUILT_DIR="$SCRIPT_DIR/builds/$VERSION"
+if [[ -f "$SCRIPT_DIR/Makefile" ]]; then
+    BUNDLE_MODE=source
+    command -v make >/dev/null 2>&1 || die 'make is required to build AarForge from source.'
+    if [[ -n "${CXX:-}" ]]; then
+        compiler="${CXX%% *}"
+    elif command -v c++ >/dev/null 2>&1; then
+        compiler=c++
+    else
+        compiler=g++
+    fi
+    command -v "$compiler" >/dev/null 2>&1 ||
+        die "C++ compiler not found: $compiler"
 
-SCRIPT_DIR="$(resolve_source_dir)" || die 'Could not locate AarForge source directory.'
-for source in Makefile src/++/main.cpp src/++/core.cpp src/++/core.hpp \
-              src/++/tests.cpp src/python/worker.py assets/ascii-logo.ans; do
-    [[ -f "$SCRIPT_DIR/$source" ]] ||
-        die "Required AarForge source file is missing: $SCRIPT_DIR/$source"
-done
+    for source in Makefile VERSION src/++/main.cpp src/++/core.cpp src/++/core.hpp \
+                  src/++/tests.cpp src/python/worker.py assets/ascii-logo.ans; do
+        [[ -f "$SCRIPT_DIR/$source" ]] ||
+            die "Required AarForge source file is missing: $SCRIPT_DIR/$source"
+    done
+else
+    BUNDLE_MODE=prebuilt
+    for artifact in aarforge-install build python/worker.py assets/ascii-logo.ans; do
+        [[ -f "$PREBUILT_DIR/$artifact" ]] ||
+            die "Prebuilt AarForge bundle is incomplete; missing: $PREBUILT_DIR/$artifact"
+    done
+    [[ -x "$PREBUILT_DIR/aarforge-install" && -x "$PREBUILT_DIR/build" ]] ||
+        die 'Prebuilt AarForge commands are not executable.'
+    [[ -f "$SCRIPT_DIR/assets/ascii-logo.ans" ]] ||
+        die "Required setup splash asset is missing: $SCRIPT_DIR/assets/ascii-logo.ans"
+fi
 
 show_splash
 ui_header 'Setup' 'Install AarForge commands for use from any directory.'
@@ -550,8 +571,15 @@ configure_command_access
 
 ui_section "Installing AarForge $VERSION"
 info "Install location: $PREFIX"
-make -C "$SCRIPT_DIR" test install \
-    PREFIX="$PREFIX" VERSION="$VERSION" CXX="${CXX:-$compiler}"
+if [[ "$BUNDLE_MODE" == source ]]; then
+    make -C "$SCRIPT_DIR" test install \
+        PREFIX="$PREFIX" VERSION="$VERSION" CXX="${CXX:-$compiler}"
+else
+    install -d "$PREFIX/lib/aarforge/$VERSION" "$BIN_DIR"
+    cp -a "$PREBUILT_DIR/." "$PREFIX/lib/aarforge/$VERSION/"
+    ln -sfn "$PREFIX/lib/aarforge/$VERSION/aarforge-install" "$BIN_DIR/aarforge-install"
+    ln -sfn "$PREFIX/lib/aarforge/$VERSION/build" "$BIN_DIR/aarforge-build"
+fi
 
 [[ -x "$BIN_DIR/aarforge-install" ]] ||
     die "Installer command was not created: $BIN_DIR/aarforge-install"
