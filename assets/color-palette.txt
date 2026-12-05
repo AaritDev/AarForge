@@ -1,0 +1,31 @@
+/* Coolors Exported Palette - https://coolors.co/264f6a-232c33-3e9479-bbc3c9-1a2025 */
+
+- CSV
+
+264F6A,232C33,3E9479,BBC3C9,1A2025
+
+- With #
+
+#264F6A, #232C33, #3E9479, #BBC3C9, #1A2025
+
+- Array
+
+["264F6A","232C33","3E9479","BBC3C9","1A2025"]
+
+- Object
+
+{"Yale Blue":"264F6A","Jet Black":"232C33","Seagrass":"3E9479","Pale Slate":"BBC3C9","Carbon Black":"1A2025"}
+
+- Extended Array
+
+[{"name":"Yale Blue","hex":"264F6A","rgb":[38,79,106],"cmyk":[64,25,0,58],"hsb":[204,64,42],"hsl":[204,47,28],"lab":[32,-5,-20]},{"name":"Jet Black","hex":"232C33","rgb":[35,44,51],"cmyk":[31,14,0,80],"hsb":[206,31,20],"hsl":[206,19,17],"lab":[17,-2,-6]},{"name":"Seagrass","hex":"3E9479","rgb":[62,148,121],"cmyk":[58,0,18,42],"hsb":[161,58,58],"hsl":[161,41,41],"lab":[56,-33,7]},{"name":"Pale Slate","hex":"BBC3C9","rgb":[187,195,201],"cmyk":[7,3,0,21],"hsb":[206,7,79],"hsl":[206,11,76],"lab":[78,-2,-4]},{"name":"Carbon Black","hex":"1A2025","rgb":[26,32,37],"cmyk":[30,14,0,85],"hsb":[207,30,15],"hsl":[207,17,12],"lab":[12,-1,-4]}]
+
+- XML
+
+<palette>
+  <color name="Yale Blue" hex="264F6A" r="38" g="79" b="106" />
+  <color name="Jet Black" hex="232C33" r="35" g="44" b="51" />
+  <color name="Seagrass" hex="3E9479" r="62" g="148" b="121" />
+  <color name="Pale Slate" hex="BBC3C9" r="187" g="195" b="201" />
+  <color name="Carbon Black" hex="1A2025" r="26" g="32" b="37" />
+</palette>
