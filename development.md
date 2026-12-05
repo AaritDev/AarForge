@@ -1,12 +1,26 @@
-# AarForge development guide
+# AarForge Development Guide
 
-This guide is for contributors and maintainers working on the AarForge source repository. For user installation and training instructions, see [README.md](./README.md).
+This guide is for contributors and maintainers working on the AarForge source repository. It covers the development environment, repository structure, build and test workflow, installation, and release packaging.
+
+For user installation and training instructions, see [README.md](./README.md).
 
 ## Requirements
 
-For local development and release packaging, use Linux with Bash, `make`, a C++20 compiler (`c++` or `g++`), and Python 3. Release packaging also requires an x86 multilib toolchain (`g++ -m32`) and the MinGW-w64 x86-64 compiler (`x86_64-w64-mingw32-g++`). Creating releases does not upload anything to GitHub.
+AarForge development and local builds require:
 
-## Repository layout
+- Linux with Bash.
+- GNU Make (`make`).
+- A C++20-compatible compiler (`c++` or `g++`).
+- Python 3.
+
+Release packaging additionally requires:
+
+- An x86 multilib toolchain supporting `g++ -m32`.
+- MinGW-w64 with the x86-64 compiler (`x86_64-w64-mingw32-g++`).
+- Git configured with access to the repository's `origin` remote.
+- Permission to push tags to `origin`.
+
+## Repository Layout
 
 ```text
 AarForge/
@@ -14,104 +28,168 @@ AarForge/
 ├── VERSION              # Default project/release version
 ├── Makefile             # Build, test, install, and clean targets
 ├── setup.sh             # Installs the global AarForge commands
-├── release.sh           # Builds a versioned Linux release package
+├── release.sh           # Builds and tags a versioned release
 ├── README.md            # User guide
 ├── development.md       # This contributor guide
 ├── LICENSE
 ├── src/
-│   ├── ++/              # C++ CLI, tests, and Windows compile-check entry point
+│   ├── ++/              # C++ CLI, tests, and Windows compile checks
 │   └── python/          # Training worker and Python tests
 ├── assets/              # Logo, palette, and other packaged assets
 ├── legacy/              # Archived shell workflow; not used by current commands
 ├── builds/<version>/    # Local compiled outputs (git-ignored)
-└── release/<version>/   # ZIP and checksum only (git-ignored)
+└── release/<version>/   # Release archives and checksums (git-ignored)
 ```
 
-## Build and test
+## Development Workflow
 
-From the repository root:
+A typical development workflow consists of:
 
-```bash
-make test
-make python-test
-make all
+1. Make changes to the relevant source files.
+2. Build the project using the Makefile.
+3. Run the available C++ and Python tests.
+4. Verify that installation works correctly.
+5. Check that generated files and build artifacts are not accidentally committed.
+6. Commit your changes.
+
+Use the Makefile as the primary interface for development operations rather than invoking individual build commands manually.
+
+## Building
+
+AarForge uses C++20 for its native CLI.
+
+Ensure that your compiler supports C++20 before building.
+
+The project uses the root `Makefile` to manage compilation and build outputs. Compiled files are stored under:
+
+```text
+builds/<version>/
 ```
 
-`make test` runs the C++ tests, `make python-test` runs the Python unit tests, and `make all` builds the CLI and copies its runtime assets. Build products go into `builds/<version>/`; the default version comes from the root `VERSION` file.
+These directories are generated locally and are excluded from version control.
 
-To force a complete rebuild or use a specific version without changing `VERSION`:
+## Testing
 
-```bash
-make -B all VERSION=1.2.3
-make -B test all python-test VERSION=1.2.3
+AarForge contains tests for both its C++ and Python components.
+
+- C++ tests are maintained under `src/++/`.
+- Python tests are maintained under `src/python/`.
+
+Run the project's test targets through the root Makefile.
+
+When modifying functionality, update or add tests covering the affected behavior. Verify both components when changes affect their integration.
+
+## Installation
+
+The `setup.sh` script installs the global AarForge commands.
+
+Use the installation workflow documented in [README.md](./README.md) when testing installation from a local development checkout.
+
+Verify that installed commands work correctly before preparing a release.
+
+## Release Packaging
+
+Release packaging is handled by `release.sh`.
+
+The release process:
+
+1. Determines the release version.
+2. Builds the required release binaries.
+3. Packages the release files.
+4. Generates checksums.
+5. Creates a Git tag for the release.
+6. Runs `git push origin --tag` to push the tag to the `origin` remote.
+
+Release outputs are stored under:
+
+```text
+release/<version>/
 ```
 
-The compiled commands are `builds/<version>/aarforge-install` and `builds/<version>/build`. Use `./setup.sh` when you want to install the global commands; it builds and installs the version in `VERSION` by default. You can override that with `./setup.sh --version 1.2.3`.
+The release directory contains the packaged ZIP archive and its checksum.
 
-Cross-build the 32-bit Linux CLI and run its C++ tests with:
+**Important:** Release packaging pushes Git tags to `origin`, but does not upload release archives or publish a GitHub Release. Those operations must be performed separately if required.
 
-```bash
-make -B linux-x86 linux-x86-test
+Ensure that your working tree and release configuration are correct before running the release process.
+
+## Version Management
+
+The root `VERSION` file contains the default project and release version.
+
+Release outputs are organized by version, allowing multiple local builds and release packages to coexist:
+
+```text
+builds/<version>/
+release/<version>/
 ```
 
-Outputs are under `builds/<version>/linux-x86/`. This builds the CLI as 32-bit x86; it does not guarantee that the Python GPU-training dependencies are available for 32-bit Linux.
+Keep version information consistent when preparing a release.
 
-The Windows x86-64 target is deliberately a compile check, not a Windows AarForge CLI. The current CLI depends on POSIX process, terminal, and file-lock APIs and its setup/workspace flow is Linux/Bash-based. The compile-check executable is produced from shared core code plus a small Windows-specific entry point:
+Release tags are created by the release script. Avoid manually creating conflicting tags for the same release version.
 
-```bash
-make -B windows-x86-64
+## Cross-Platform Compilation
+
+AarForge development primarily targets Linux.
+
+Release packaging also includes cross-platform compilation requirements:
+
+- **Linux x86:** Requires a multilib toolchain capable of compiling with `g++ -m32`.
+- **Windows x86-64:** Requires MinGW-w64 and `x86_64-w64-mingw32-g++`.
+
+The Windows compilation entry point is maintained under `src/++/`.
+
+These requirements are necessary for release packaging and may not be needed for ordinary development builds.
+
+## Generated Files and Cleanup
+
+The following directories contain generated files:
+
+```text
+builds/<version>/
+release/<version>/
 ```
 
-It is written to `builds/<version>/windows-x86-64/aarforge-windows-x86-64.exe`. Configure `WINDOWS_CXX` to override the default MinGW compiler.
+Both are excluded from version control.
 
-## Create a release
+Use the Makefile's clean target when you need to remove generated build outputs.
 
-Run the release script from an interactive terminal (running it from the repository root is recommended):
+Release packages and checksums should not be committed unless explicitly required by a separate distribution workflow.
 
-```bash
-./release.sh
-```
+## Legacy Code
 
-Enter a `MAJOR.MINOR.PATCH` version at the prompt. Press Enter to use the current `VERSION`. The script only creates packages on Linux x86-64 and:
+The `legacy/` directory contains the archived shell-based workflow.
 
-1. Checks the requested version, Git repository, and that the `v<version>` tag is unused.
-2. Runs `make -B test all linux-x86 linux-x86-test windows-x86-64 python-test VERSION=<version>`.
-3. Packages Linux x86-64 and 32-bit x86 standalone bundles, plus the Windows compile-check executable.
-4. Creates `AarForge-linux-x86-64.zip`, `AarForge-linux-x86.zip`, and `AarForge-windows-x86-64.zip` in `release/<version>/`, each with a matching SHA-256 checksum.
-5. Updates the root `VERSION` file after the release package is ready.
-6. Creates the annotated tag `v<version>` with the message `Release v<version>`.
+It is retained for reference and historical purposes. Current AarForge commands do not depend on it.
 
-The Linux ZIPs each contain a top-level `AarForge/` directory with `setup.sh`, `VERSION`, `LICENSE`, the setup splash asset, and `builds/<version>/` containing `aarforge-install`, `build`, `python/worker.py`, and the CLI splash asset. They do not include repository sources, tests, or development documentation. `setup.sh` recognizes this prebuilt layout and installs the included binaries without compiling them. The 32-bit Linux ZIP contains 32-bit binaries; confirm the target system supports 32-bit x86 executables. The Windows ZIP contains only `aarforge-windows-x86-64.exe`; it is a compile-check artifact and is not the AarForge CLI or a runnable training application.
+New functionality should be implemented in the current C++ and Python source directories rather than in the legacy workflow.
 
-Each version gets its own directory. If `release/<version>/` already exists, the script stops rather than replacing it; choose a different version or inspect the existing release before taking any manual action. `release/` and `builds/` are git-ignored.
+## Troubleshooting
 
-Each `release/<version>/` directory contains only the three platform ZIPs and their matching `.sha256` files; temporary staging files are removed after packaging.
+### C++ compilation fails
 
-Commit the release source changes and the intended `VERSION` before running the script; the annotated tag points to the current `HEAD`. The script creates the tag locally but does not push it or publish a GitHub Release. After reviewing the output, push the tag and create/publish the GitHub Release separately, attaching `AarForge-linux-x86-64.zip` and its checksum. Publishing the matching tag also makes the corresponding source revision available from GitHub.
+Verify that:
 
-### Verify and install a release archive
+- A C++ compiler is installed.
+- The compiler supports C++20.
+- Required development dependencies are available.
 
-Before extracting a Linux archive, verify its matching checksum from the release directory. For example:
+### 32-bit compilation fails
 
-```bash
-sha256sum -c AarForge-linux-x86-64.zip.sha256
-```
+Verify that the x86 multilib toolchain is installed and that `g++ -m32` works.
 
-Extract the ZIP, enter its `AarForge/` directory, and run setup:
+### Windows compilation fails
 
-```bash
-unzip AarForge-linux-x86-64.zip
-cd AarForge
-./setup.sh
-```
+Verify that MinGW-w64 is installed and that `x86_64-w64-mingw32-g++` is available in `PATH`.
 
-Setup installs the global commands under `~/.local` by default. Installing the prebuilt archive requires Linux and the standard utilities used by the setup script, but does not require `make` or a C++ compiler. Installing from a source checkout still builds locally and requires both.
+### Release tag push fails
 
-## Archived workflow
+Verify that:
 
-[`legacy/`](./legacy/) preserves the previous shell-based workflow for reference. It is not used by the current setup or build commands:
+- The `origin` remote is configured correctly.
+- Git authentication is working.
+- You have permission to push tags.
+- The release tag does not conflict with an existing remote tag.
 
-- [`legacy/install.sh`](./legacy/install.sh) — previous workspace installer.
-- [`legacy/build.sh`](./legacy/build.sh) — previous training and export wizard.
-- [`legacy/capture_output.py`](./legacy/capture_output.py) — log-capture helper used by those scripts.
-- `legacy/assets/README/` — screenshots from the previous workflow.
+### Build outputs are inconsistent
+
+Run the Makefile's clean target and rebuild the project.

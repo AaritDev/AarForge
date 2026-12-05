@@ -190,10 +190,14 @@ if ! git -C "$ROOT_DIR" tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"; then
     die "The release files are ready, but Git tag $RELEASE_TAG was not created. Resolve the Git error, then create the tag manually."
 fi
 
+if ! git -C "$ROOT_DIR" push origin --tags; then
+    die "Release files and local tag $RELEASE_TAG are ready, but pushing tags to origin failed. Push manually with: git push origin --tags"
+fi
+
 printf '\n[OK] AarForge %s is ready:\n' "$RELEASE_VERSION"
 printf '  Directory: %s\n' "$RELEASE_DIR"
 printf '  Linux x86-64: %s\n' "$RELEASE_DIR/AarForge-linux-x86-64.zip"
 printf '  Linux x86:    %s\n' "$RELEASE_DIR/AarForge-linux-x86.zip"
 printf '  Windows check: %s\n' "$RELEASE_DIR/AarForge-windows-x86-64.zip"
-printf '  Git tag:   %s\n' "$RELEASE_TAG"
+printf '  Git tag:   %s (pushed to origin)\n' "$RELEASE_TAG"
 printf 'Updated %s to %s.\n' "$VERSION_FILE" "$RELEASE_VERSION"
