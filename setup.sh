@@ -14,6 +14,7 @@ UI_SEAGRASS=''
 UI_PALE_SLATE=''
 UI_CARBON=''
 UI_ERROR=''
+NO_SPLASH=0
 
 die() {
     error "$*"
@@ -56,20 +57,44 @@ if [[ -t 1 && ! ${NO_COLOR+x} && "${TERM:-dumb}" != dumb ]]; then
 fi
 
 ui_header() {
-    printf '\n%bAarForge%b  %b%s%b\n' "$UI_BOLD$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$1" "$UI_RESET"
-    printf '%b%s%b\n' "$UI_SEAGRASS" '------------------------------------------------------------' "$UI_RESET"
+    local heading=" AarForge / $1 "
+    local width=56 padding fill border
+    ((${#heading} > width)) && width=${#heading}
+    padding=$((width - ${#heading}))
+    printf -v fill '%*s' "$padding" ''
+    fill=${fill// /-}
+    printf -v border '%*s' "$width" ''
+    border=${border// /-}
+    printf '\n%b+%b%s%b%b%s+%b\n' "$UI_SEAGRASS" "$UI_BOLD$UI_PALE_SLATE$UI_YALE" \
+        "$heading" "$UI_RESET" "$UI_SEAGRASS" "$fill" "$UI_RESET"
+    printf '%b+%s+%b\n' "$UI_SEAGRASS" "$border" "$UI_RESET"
     [[ -z "${2:-}" ]] || printf '%s\n' "$2"
 }
 
 ui_section() {
-    printf '\n%b%s%b\n%b%s%b\n' \
-        "$UI_BOLD$UI_PALE_SLATE$UI_YALE" "$*" "$UI_RESET" \
-        "$UI_SEAGRASS" '------------------------------------------------------------' "$UI_RESET"
+    local heading=" AarForge / $* "
+    local width=56 padding fill border
+    ((${#heading} > width)) && width=${#heading}
+    padding=$((width - ${#heading}))
+    printf -v fill '%*s' "$padding" ''
+    fill=${fill// /-}
+    printf -v border '%*s' "$width" ''
+    border=${border// /-}
+    printf '\n%b+%b%s%b%b%s+%b\n' "$UI_SEAGRASS" "$UI_BOLD$UI_PALE_SLATE$UI_YALE" \
+        "$heading" "$UI_RESET" "$UI_SEAGRASS" "$fill" "$UI_RESET"
+    printf '%b+%s+%b\n' "$UI_SEAGRASS" "$border" "$UI_RESET"
 }
 
 info() { printf '%b[INFO]%b %b%s%b\n' "$UI_BOLD$UI_PALE_SLATE$UI_YALE" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET"; }
 success() { printf '%b[OK]%b %b%s%b\n' "$UI_BOLD$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET"; }
 warn() { printf '%b[WARN]%b %b%s%b\n' "$UI_BOLD$UI_PALE_SLATE$UI_JET" "$UI_RESET" "$UI_PALE_SLATE" "$*" "$UI_RESET" >&2; }
+
+show_splash() {
+    (( NO_SPLASH )) && return 0
+    [[ -t 1 && ! ${NO_COLOR+x} && "${TERM:-dumb}" != dumb ]] || return 0
+    cat -- "$SCRIPT_DIR/assets/ascii-logo.ans"
+    printf '\n'
+}
 
 confirm() {
     local answer default="${2:-no}" suffix
@@ -189,7 +214,8 @@ select_install_directory() {
         printf '  %bu)%b %bGo to parent directory%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
         printf '  %bn)%b %bCreate a new folder here%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
         printf '  %bm)%b %bEnter a path manually%b\n' "$UI_SEAGRASS" "$UI_RESET" "$UI_PALE_SLATE" "$UI_RESET"
-        printf '  %bTip: chain navigation keys, e.g. uu310%b\n' "$UI_PALE_SLATE" "$UI_RESET"
+        printf '  %bTip: enter a folder number to open it; 0 chooses this folder.%b\n' \
+            "$UI_PALE_SLATE" "$UI_RESET"
         for index in "${!directories[@]}"; do
             printf '  %b%d)%b %b%s/%b\n' "$UI_SEAGRASS" "$((index + 1))" "$UI_RESET" \
                 "$UI_PALE_SLATE" "${directories[index]##*/}" "$UI_RESET"
@@ -204,7 +230,7 @@ select_install_directory() {
             pending_index=$((pending_index + 1))
         else
             input=''
-            read -r -p '? Choose an option: ' input ||
+            read -r -p '? Folder number, 0, u, n, or m: ' input ||
                 die 'No installation location selected. Use --prefix DIR for non-interactive setup.'
             pending_actions=()
             pending_index=0
@@ -428,6 +454,10 @@ while (($#)); do
             usage
             exit 0
             ;;
+        --no-splash)
+            NO_SPLASH=1
+            shift
+            ;;
         --prefix)
             (($# >= 2)) || die "--prefix requires a directory."
             PREFIX="$2"
@@ -475,11 +505,12 @@ command -v "$compiler" >/dev/null 2>&1 ||
 
 SCRIPT_DIR="$(resolve_source_dir)" || die 'Could not locate AarForge source directory.'
 for source in Makefile src/++/main.cpp src/++/core.cpp src/++/core.hpp \
-              src/++/tests.cpp src/python/worker.py; do
+              src/++/tests.cpp src/python/worker.py assets/ascii-logo.ans; do
     [[ -f "$SCRIPT_DIR/$source" ]] ||
         die "Required AarForge source file is missing: $SCRIPT_DIR/$source"
 done
 
+show_splash
 ui_header 'Setup' 'Install AarForge commands for use from any directory.'
 if (( PREFIX_EXPLICIT )); then
     info "Using the requested installation location: $PREFIX"
@@ -517,7 +548,8 @@ done
 
 configure_command_access
 
-printf 'Building and installing AarForge %s under %s\n' "$VERSION" "$PREFIX"
+ui_section "Installing AarForge $VERSION"
+info "Install location: $PREFIX"
 make -C "$SCRIPT_DIR" test install \
     PREFIX="$PREFIX" VERSION="$VERSION" CXX="${CXX:-$compiler}"
 
@@ -531,15 +563,16 @@ make -C "$SCRIPT_DIR" test install \
     die 'Installed builder failed its help check.'
 
 apply_command_access
-success "AarForge $VERSION setup complete at $PREFIX."
-printf 'Commands: %s/aarforge-install and %s/aarforge-build\n' "$BIN_DIR" "$BIN_DIR"
-printf 'Start workspace setup with: aarforge-install\n'
-printf 'Train from anywhere with: aarforge-build --workspace /path/to/workspace\n'
+ui_section 'Ready to go'
+success "AarForge $VERSION is installed."
+info "Setup a workspace: $BIN_DIR/aarforge-install"
+info "Train in a workspace: cd /path/to/workspace && ./build"
+info "Or train by path: $BIN_DIR/aarforge-build --workspace /path/to/workspace"
 case "${COMMAND_ACCESS:-}" in
     aliases)
-        printf 'Open a new terminal to use the aliases, or run the command paths above.\n'
+        info 'Open a new terminal to use the aliases, or use the command paths above.'
         ;;
     paths)
-        printf 'Run the command paths above; no aliases were added.\n'
+        info 'Use the command paths above; no aliases were added.'
         ;;
 esac

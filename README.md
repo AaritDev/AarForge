@@ -70,7 +70,7 @@ cd AarForge
 
 For the recommended user install, press **Enter** at the first prompt. AarForge installs under `~/.local`. If `~/.local/bin` is not on `PATH`, setup offers to add command aliases to your shell startup files; open a new terminal afterward.
 
-To choose a different prefix, select option **2** and use the directory selector. `0` selects the current directory, `u` moves to its parent, `n` creates a folder, and `m` accepts a path. You can chain navigation keys, for example `uu310`.
+To choose a different prefix, select option **2** and use the directory selector. Enter a folder number to open it, `0` to choose the current directory, `u` to move to its parent, `n` to create a folder, or `m` to enter a path. Existing chained navigation keys such as `uu310` still work.
 
 To select a prefix without using the directory browser, or to see the available setup options:
 
@@ -92,7 +92,7 @@ cd ~/AarForgeWorkspace
 aarforge-install
 ```
 
-Press **Enter** to use the current directory, choose option **2** to browse for another workspace, or enter a workspace path. In the browser, `0` selects the current directory, `u` moves to its parent, `n` creates a folder, and `m` accepts a path; numbered folders can be chained with navigation keys, for example `uu310`. The installer prepares the Python environment, installs and checks dependencies, runs an accelerator preflight, and creates `sample_dataset.jsonl` if it does not already exist. If an existing `.venv` uses an unsupported Python version, AarForge offers to preserve it under a timestamped backup name before creating a new environment. If the workspace already has a different `build` program, the installer asks before replacing it; declining leaves the existing file untouched and cancels installation.
+Press **Enter** to use the current directory, choose option **2** to browse for another workspace, or enter a workspace path. In the browser, enter a folder number to open it, `0` to choose the current directory, `u` to move to its parent, `n` to create a folder, or `m` to enter a path. Existing chained navigation keys such as `uu310` still work. The installer prepares the Python environment, installs and checks dependencies, runs an accelerator preflight, and creates `sample_dataset.jsonl` if it does not already exist. If an existing `.venv` uses an unsupported Python version, AarForge offers to preserve it under a timestamped backup name before creating a new environment. If the workspace already has a different `build` program, the installer asks before replacing it; declining leaves the existing file untouched and cancels installation.
 
 When both NVIDIA and AMD devices are detected, choose which backend to use. If no accelerator is detected, setup can still complete, but training requires a compatible GPU. If Ollama is not installed, the installer offers to install it; declining does not prevent training or export.
 
@@ -177,13 +177,13 @@ The wizard lets you select an existing model or create a new one, choose a JSONL
 | Ollama temperature | Inference temperature from 0.0 to 2.0. Default: `0.7`. |
 | Ollama system prompt | Inference prompt written to the generated Modelfile. Defaults to AarForge's helpful-assistant prompt. |
 
-Press Enter to accept a displayed default. Training settings are shared across the workspace. The dataset selector lists folders and `.jsonl` files: use `u` to move up, `d` followed by a folder number to enter it, `f` followed by a file number to select it, or `0` to enter a path manually. Actions can be chained, for example `uud2f1`.
+Press Enter to accept a displayed default. Training settings are shared across the workspace. The dataset selector lists folders and `.jsonl` files: enter a number to open a folder or select a dataset, `u` to move up, or `0` to enter a path manually. Existing `d`/`f` shortcuts and chained actions such as `uud2f1` remain supported.
 
 At the Review prompt, answering `n` lets you either re-enter the dataset and training parameters (`r`) or quit (`q`). Pressing Enter at this follow-up prompt quits.
 
 Every run snapshots its selected dataset as `dataset.jsonl`, so it can still be reused if the original file moves. Runs and logs are grouped by model under `AarForge/Runs/<model-name>/` and `AarForge/Logs/<model-name>/`. After the new run passes environment, device, and dataset preflight, AarForge removes that model's previous run artifacts; the old and new run folders can coexist temporarily during preflight. If preflight fails, the old run is preserved and a partial new folder may remain. Up to 30 run-log directories are retained per model. These limits apply only to AarForge run and log folders, not the Python environment, Hugging Face cache, or Ollama's model storage.
 
-The build pipeline checks dependencies and the GPU, validates the dataset, fine-tunes a LoRA adapter, and exports Q4_K_M GGUF files. If Ollama is installed and reachable, AarForge creates and verifies the model; replacing an existing Ollama model requires confirmation. Without Ollama, training and export still complete, and the GGUF files and generated `Modelfile` remain in the run directory.
+The build pipeline checks dependencies and the GPU, validates the dataset, fine-tunes a LoRA adapter, and exports Q4_K_M GGUF files. AarForge keeps full subprocess output in the run log while showing selected milestones and live progress in the terminal; long training and export stages periodically show a status notice. If Ollama is installed and reachable, AarForge creates and verifies the model; replacing an existing Ollama model requires confirmation. Without Ollama, training and export still complete, and the GGUF files and generated `Modelfile` remain in the run directory.
 
 When deployment succeeds, run your model with:
 

@@ -11,7 +11,7 @@ TEST_SOURCES := $(SOURCE_DIR)/tests.cpp $(SOURCE_DIR)/core.cpp
 
 .PHONY: all test python-test install uninstall clean
 
-all: $(OUTPUT_DIR)/aarforge-install $(OUTPUT_DIR)/build $(OUTPUT_DIR)/python/worker.py
+all: $(OUTPUT_DIR)/aarforge-install $(OUTPUT_DIR)/build $(OUTPUT_DIR)/python/worker.py $(OUTPUT_DIR)/assets/ascii-logo.ans
 
 $(OUTPUT_DIR):
 	mkdir -p "$@"
@@ -28,6 +28,10 @@ $(OUTPUT_DIR)/python/worker.py: src/python/worker.py
 	mkdir -p "$(OUTPUT_DIR)/python"
 	cp "$<" "$@"
 	chmod 755 "$@"
+
+$(OUTPUT_DIR)/assets/ascii-logo.ans: assets/ascii-logo.ans
+	mkdir -p "$(OUTPUT_DIR)/assets"
+	cp "$<" "$@"
 
 test: $(OUTPUT_DIR)/tests/core-tests
 	"$(OUTPUT_DIR)/tests/core-tests"

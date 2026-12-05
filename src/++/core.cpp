@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <fstream>
+#include <regex>
 #include <stdexcept>
 
 namespace aarforge {
@@ -170,6 +171,107 @@ bool sameFileContents(const std::filesystem::path& leftPath,
             return left.eof() && right.eof();
         }
     }
+}
+
+bool isProgressOutput(const std::string& message) {
+    std::string normalized = message;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    static const std::regex percentage(R"(\b\d+%\s*\|)");
+    return std::regex_search(message, percentage) ||
+           normalized.find("it/s") != std::string::npos ||
+           normalized.find("s/it") != std::string::npos ||
+           (normalized.find("epoch") != std::string::npos &&
+            message.find('%') != std::string::npos);
+}
+
+bool shouldDisplayLiveOutput(const std::string& stage, const std::string& message) {
+    const auto first = message.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return false;
+    const auto last = message.find_last_not_of(" \t\r\n");
+    const std::string text = message.substr(first, last - first + 1);
+    std::string normalized = text;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+
+    static const std::regex errorPattern(R"(\b(error|fail|failure|failed|exception|traceback)\b)",
+                                         std::regex_constants::icase);
+    if (std::regex_search(text, errorPattern)) return true;
+    if (stage == "train" && text.starts_with("{") &&
+        (text.find("'train_runtime':") != std::string::npos ||
+         text.find("\"train_runtime\":") != std::string::npos ||
+         (text.find("loss") != std::string::npos &&
+          text.find("grad_norm") != std::string::npos &&
+          text.find("learning_rate") != std::string::npos &&
+          text.find("epoch") != std::string::npos))) {
+        return false;
+    }
+
+    static const std::array<std::string, 11> excluded{
+        "unsloth:", "unsloth zoo", "tokenizing", "filter:", "building labels",
+        "warmup_ratio", "num examples =", "batch size per device",
+        "gradient accumulation steps", "xformers", "torch.compile",
+    };
+    if (std::any_of(excluded.begin(), excluded.end(), [&](const std::string& token) {
+            return normalized.find(token) != std::string::npos;
+        }) || normalized.find("cuda usable") != std::string::npos ||
+        normalized.find("cuda built") != std::string::npos) {
+        return false;
+    }
+
+    const bool tagged = text.starts_with("[INFO]") || text.starts_with("[WARN]") ||
+                        text.starts_with("[ERROR]");
+    if (tagged) {
+        static const std::array<std::string, 10> important{
+            "loading model", "loading tokenizer", "training for",
+            "assistant-only loss labels verified", "saving", "export",
+            "selected", "main model", "merging", "initializing",
+        };
+        if (std::any_of(important.begin(), important.end(), [&](const std::string& token) {
+                return normalized.find(token) != std::string::npos;
+            })) {
+            return true;
+        }
+        if (normalized.find("unsloth") != std::string::npos ||
+            normalized.find("xformers") != std::string::npos ||
+            normalized.find("torch") != std::string::npos ||
+            normalized.find("transformers") != std::string::npos ||
+            normalized.find("cuda") != std::string::npos) {
+            return false;
+        }
+        return true;
+    }
+
+    static const std::array<std::string, 12> keywords{
+        "epoch", "step", "loss", "grad", "learning rate", "lr",
+        "saving", "progress", "export", "main model", "loading model", "training",
+    };
+    return std::any_of(keywords.begin(), keywords.end(), [&](const std::string& token) {
+        return normalized.find(token) != std::string::npos;
+    }) || isProgressOutput(text);
+}
+
+std::vector<SelectorAction> parseDatasetNumber(const std::string& input,
+                                               std::size_t directoryCount,
+                                               std::size_t fileCount) {
+    if (input.empty() || !std::all_of(input.begin(), input.end(), [](unsigned char ch) {
+            return std::isdigit(ch);
+        })) {
+        return {};
+    }
+    try {
+        std::size_t consumed = 0;
+        const auto selection = std::stoull(input, &consumed);
+        if (consumed != input.size()) return {};
+        if (selection == 0) return {{'0', {}}};
+        if (selection <= directoryCount) return {{'d', std::to_string(selection)}};
+        if (selection <= directoryCount + fileCount)
+            return {{'f', std::to_string(selection - directoryCount)}};
+    } catch (const std::exception&) {
+    }
+    return {};
 }
 
 std::vector<SelectorAction> parseWorkspaceSequence(const std::string& input) {

@@ -17,6 +17,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <poll.h>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -63,6 +64,24 @@ std::string paint(const std::string& text, const std::string& style, int fileDes
     return std::string(style) + text + kColorReset;
 }
 
+void showSplash(const fs::path& executable) {
+    if (!colorEnabled(STDOUT_FILENO)) return;
+    const fs::path executableDirectory = fs::canonical(executable).parent_path();
+    const std::array<fs::path, 2> candidates{
+        executableDirectory / "assets" / "ascii-logo.ans",
+        executableDirectory / "AarForge" / "assets" / "ascii-logo.ans",
+    };
+    for (const auto& candidate : candidates) {
+        if (!fs::is_regular_file(candidate)) continue;
+        std::ifstream splash(candidate, std::ios::binary);
+        if (!splash) throw std::runtime_error("Cannot read splash image: " + candidate.string());
+        std::cout << splash.rdbuf();
+        if (!std::cout) throw std::runtime_error("Could not display splash image.");
+        std::cout.flush();
+        return;
+    }
+}
+
 std::string trim(std::string value) {
     const auto first = value.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return {};
@@ -86,13 +105,20 @@ std::string expandHome(std::string value) {
 }
 
 void section(const std::string& title) {
-    std::cout << '\n'
-              << paint(title, std::string(kColorBold) + kPaleSlate + "\033[48;2;38;79;106m") << '\n'
-              << paint("------------------------------------------------------------", kYaleBlue) << '\n';
+    const std::string heading = " AarForge / " + title + " ";
+    const std::size_t width = std::max<std::size_t>(56, heading.size());
+    std::cout << '\n' << paint("+", kSeagrass)
+              << paint(heading, std::string(kColorBold) + kPaleSlate + "\033[48;2;38;79;106m")
+              << paint(std::string(width - heading.size(), '-') + "+", kSeagrass) << '\n'
+              << paint("+" + std::string(width, '-') + "+", kSeagrass) << '\n';
 }
 
 void info(const std::string& message) {
     std::cout << paint("[INFO]", std::string(kColorBold) + kPaleSlate + kYaleBlue) << ' '
+              << paint(message, kPaleSlate) << '\n';
+}
+void notice(const std::string& message) {
+    std::cout << paint("[NOTICE]", std::string(kColorBold) + kPaleSlate + kYaleBlue) << ' '
               << paint(message, kPaleSlate) << '\n';
 }
 void success(const std::string& message) {
@@ -244,6 +270,7 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
         dup2(descriptors[1], STDOUT_FILENO);
         dup2(descriptors[1], STDERR_FILENO);
         close(descriptors[1]);
+        setenv("PYTHONUNBUFFERED", "1", 1);
         for (const auto& [key, value] : environment) setenv(key.c_str(), value.c_str(), 1);
         std::vector<char*> argv;
         argv.reserve(arguments.size() + 1);
@@ -258,7 +285,84 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
     ProcessResult result;
     std::string pending;
     std::array<char, 4096> buffer{};
+    const bool heartbeatEnabled = log &&
+        (stage == "train" || stage == "export" || stage == "training" || stage == "gguf-export");
+    const auto heartbeatInterval = std::chrono::seconds(30);
+    auto lastVisibleOutput = std::chrono::steady_clock::now();
+    bool progressLineActive = false;
+    auto finishProgressLine = [&]() {
+        if (!progressLineActive) return;
+        std::cout << '\n';
+        std::cout.flush();
+        progressLineActive = false;
+    };
+    auto recordLine = [&](const std::string& line) {
+        if (line.empty()) return;
+        if (log) {
+            std::string severity = "INFO";
+            static const std::regex errorPattern(
+                R"(\b(ERROR|FAIL|FAILURE|FAILED|EXCEPTION|TRACEBACK)\b)", std::regex_constants::icase);
+            static const std::regex warningPattern(R"(\b(WARNING|WARN)\b)", std::regex_constants::icase);
+            if (std::regex_search(line, errorPattern)) severity = "ERROR";
+            else if (std::regex_search(line, warningPattern)) severity = "WARN";
+            log->write(stage, severity, line);
+        }
+        if (!display) return;
+        if (!log) {
+            std::cout << line << '\n';
+            return;
+        }
+        if (!aarforge::shouldDisplayLiveOutput(stage, line)) return;
+        if (aarforge::isProgressOutput(line)) {
+            if (isatty(STDOUT_FILENO)) {
+                std::cout << "\033[2K\r" << line;
+                progressLineActive = true;
+            } else {
+                std::cout << line << '\n';
+            }
+            std::cout.flush();
+        } else {
+            finishProgressLine();
+            std::cout << line << '\n';
+            std::cout.flush();
+        }
+        lastVisibleOutput = std::chrono::steady_clock::now();
+    };
+    auto emitHeartbeat = [&]() {
+        finishProgressLine();
+        std::string visibleStage = stage;
+        if (visibleStage == "train") visibleStage = "training";
+        else if (visibleStage == "export") visibleStage = "gguf-export";
+        std::replace(visibleStage.begin(), visibleStage.end(), '-', ' ');
+        const std::string noticeMessage = "Still working on " + visibleStage +
+            "; detailed output is being saved to the run log.";
+        if (log) log->write(stage, "INFO", "[NOTICE] " + noticeMessage);
+        if (display) {
+            notice(noticeMessage);
+            std::cout.flush();
+        }
+        lastVisibleOutput = std::chrono::steady_clock::now();
+    };
+
     for (;;) {
+        int timeout = -1;
+        if (heartbeatEnabled) {
+            const auto elapsed = std::chrono::steady_clock::now() - lastVisibleOutput;
+            const auto remaining = heartbeatInterval -
+                std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+            timeout = static_cast<int>(std::max(std::chrono::seconds::zero(), remaining).count() * 1000);
+        }
+        pollfd outputDescriptor{descriptors[0], POLLIN | POLLHUP, 0};
+        const int ready = poll(&outputDescriptor, 1, timeout);
+        if (ready == 0) {
+            emitHeartbeat();
+            continue;
+        }
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            close(descriptors[0]);
+            throw std::runtime_error("Error waiting for subprocess output: " + std::string(std::strerror(errno)));
+        }
         const ssize_t count = read(descriptors[0], buffer.data(), buffer.size());
         if (count == 0) break;
         if (count < 0) {
@@ -267,21 +371,30 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
             throw std::runtime_error("Error reading subprocess output: " + std::string(std::strerror(errno)));
         }
         pending.append(buffer.data(), static_cast<std::size_t>(count));
-        std::size_t newline;
-        while ((newline = pending.find('\n')) != std::string::npos) {
-            std::string line = pending.substr(0, newline);
-            pending.erase(0, newline + 1);
-            result.output += line + "\n";
-            if (display) std::cout << line << '\n';
-            if (log) log->write(stage, line.rfind("[ERROR]", 0) == 0 ? "ERROR" : "INFO", line);
+        for (;;) {
+            const auto newline = pending.find('\n');
+            const auto carriageReturn = pending.find('\r');
+            if (newline == std::string::npos && carriageReturn == std::string::npos) break;
+            const bool carriageSeparated = carriageReturn != std::string::npos &&
+                (newline == std::string::npos || carriageReturn < newline);
+            const std::size_t separator = carriageSeparated ? carriageReturn : newline;
+            const std::string line = pending.substr(0, separator);
+            recordLine(line);
+            result.output += line;
+            result.output.push_back(carriageSeparated ? '\r' : '\n');
+            pending.erase(0, separator + 1);
+            if (carriageSeparated && !pending.empty() && pending.front() == '\n') {
+                result.output.push_back('\n');
+                pending.erase(0, 1);
+            }
         }
     }
     close(descriptors[0]);
     if (!pending.empty()) {
         result.output += pending;
-        if (display) std::cout << pending << '\n';
-        if (log) log->write(stage, pending.rfind("[ERROR]", 0) == 0 ? "ERROR" : "INFO", pending);
+        recordLine(pending);
     }
+    finishProgressLine();
     int waitStatus = 0;
     while (waitpid(child, &waitStatus, 0) < 0) {
         if (errno != EINTR) throw std::runtime_error("Could not wait for subprocess.");
@@ -360,10 +473,11 @@ std::vector<std::string> savedModels(const fs::path& runsRoot) {
 
 std::string chooseModel(const fs::path& runsRoot, const std::string& defaultName) {
     const auto models = savedModels(runsRoot);
+    section("Step 1 of 5 | Model");
     if (models.empty()) {
-        info("No previous models found.");
+        info("Choose a short name for this model's saved runs.");
     } else {
-        section("Select model");
+        info("Choose a saved model, or select n to start a new one.");
         for (std::size_t index = 0; index < models.size(); ++index) {
             std::cout << paint("  " + std::to_string(index + 1) + ")", kSeagrass)
                       << ' ' << paint(models[index], kPaleSlate) << '\n';
@@ -381,7 +495,7 @@ std::string chooseModel(const fs::path& runsRoot, const std::string& defaultName
         }
     }
     for (;;) {
-        const std::string candidate = promptValue("Model name (lowercase letters, digits, . _ -)", defaultName);
+        const std::string candidate = promptValue("New model name (letters, numbers, . _ -)", defaultName);
         if (!validModelName(candidate)) {
             info("Use 1-64 lowercase letters/digits and . _ -; first character must be alphanumeric.");
         } else if (std::find(models.begin(), models.end(), candidate) != models.end()) {
@@ -415,6 +529,7 @@ fs::path chooseWorkspaceDirectory() {
     while (true) {
         display.beginFrame();
         section("Choose workspace");
+        std::cout << paint("Enter a folder number to open it. Choose 0 to use this folder.", kPaleSlate) << '\n';
         std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
                   << ' ' << paint("0)", kSeagrass) << ' ' << paint("Use this directory", kPaleSlate) << '\n'
                   << ' ' << paint("u)", kSeagrass) << ' ' << paint("Go to parent directory", kPaleSlate) << '\n'
@@ -433,7 +548,7 @@ fs::path chooseWorkspaceDirectory() {
             status.clear();
         }
         if (pending.empty()) {
-            const auto input = readLine("? Choose an option (chain keys, e.g. uu310): ");
+            const auto input = readLine("? Folder number, 0, u, n, or m: ");
             if (input.size() == 1 && (input == "n" || input == "N")) {
                 const std::string name = readLine("? New folder name: ");
                 if (name.empty()) { status = "Folder name cannot be empty."; continue; }
@@ -480,7 +595,8 @@ fs::path chooseDataset() {
     SelectorDisplay display;
     while (true) {
         display.beginFrame();
-        section("Choose dataset");
+        section("Browse datasets");
+        std::cout << paint("Folders open when selected; JSONL files are selected for training.", kPaleSlate) << '\n';
         std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
                   << ' ' << paint("0)", kSeagrass) << ' '
                   << paint("Enter a dataset path manually", kPaleSlate) << '\n'
@@ -495,18 +611,30 @@ fs::path chooseDataset() {
         }
         std::sort(files.begin(), files.end());
         for (std::size_t index = 0; index < directories.size(); ++index)
-            std::cout << ' ' << paint("d" + std::to_string(index + 1) + ")", kSeagrass)
-                      << ' ' << paint(directories[index].filename().string() + "/", kPaleSlate) << '\n';
+            std::cout << ' ' << paint(std::to_string(index + 1) + ")", kSeagrass)
+                      << ' ' << paint("[folder] " + directories[index].filename().string() + "/", kPaleSlate) << '\n';
         for (std::size_t index = 0; index < files.size(); ++index)
-            std::cout << ' ' << paint("f" + std::to_string(index + 1) + ")", kSeagrass)
-                      << ' ' << paint(files[index].filename().string(), kPaleSlate) << '\n';
+            std::cout << ' ' << paint(std::to_string(directories.size() + index + 1) + ")", kSeagrass)
+                      << ' ' << paint("[dataset] " + files[index].filename().string(), kPaleSlate) << '\n';
         if (!status.empty()) {
             info(status);
             status.clear();
         }
         if (pending.empty()) {
-            const auto input = readLine("? Choose a folder/file (chain actions, e.g. uud2f1): ");
-            pending = aarforge::parseDatasetSequence(input);
+            const auto input = readLine("? Number to open/select, u to go up, or 0 for a path: ");
+            const bool numeric = !input.empty() &&
+                std::all_of(input.begin(), input.end(), [](unsigned char ch) {
+                    return std::isdigit(ch);
+                });
+            if (numeric) {
+                pending = aarforge::parseDatasetNumber(input, directories.size(), files.size());
+                if (pending.empty()) {
+                    status = "Choose one of the numbers shown above.";
+                    continue;
+                }
+            } else {
+                pending = aarforge::parseDatasetSequence(input);
+            }
             if (pending.empty()) { status = "Invalid selection."; continue; }
         }
         const SelectorAction action = pending.front();
@@ -665,8 +793,10 @@ int build(const fs::path& workspace) {
     const fs::path settingsPath = appDir / "settings.json";
     const fs::path worker = appDir / "worker.py";
     const fs::path python = workspace / ".venv" / "bin" / "python";
+    section("Build | Workspace check");
+    info("Workspace: " + workspace.string());
     if (!fs::is_regular_file(worker) || !fs::is_regular_file(python)) {
-        throw std::runtime_error("AarForge is not installed in this workspace. Run aarforge-install first.");
+        throw std::runtime_error("AarForge is not installed in this workspace. Run aarforge-install here, then try again.");
     }
     const auto nvidia = findExecutable("nvidia-smi");
     const bool amdDevice = fs::exists("/dev/kfd");
@@ -703,7 +833,9 @@ int build(const fs::path& workspace) {
     std::string sequence = setting(settings, "max_seq_length", "2048");
     std::string temperature = setting(settings, "model_temperature", "0.7");
     std::string systemPrompt = setting(settings, "system_prompt", kDefaultSystemPrompt);
+    notice("Press Enter to keep any value shown in [brackets]. You can review everything before training starts.");
     while (true) {
+        section("Step 2 of 5 | Dataset");
         if (!datasetValue.empty() && fs::is_regular_file(datasetValue) &&
             lower(fs::path(datasetValue).extension().string()) == ".jsonl" &&
             confirm("Reuse the previous dataset (" + datasetValue + ")?", true)) {
@@ -711,13 +843,19 @@ int build(const fs::path& workspace) {
         } else {
             dataset = chooseDataset();
         }
+        section("Step 3 of 5 | Base model");
+        info("Use a Hugging Face model ID such as org/model, or a local model folder.");
         baseModel = expandHome(promptValue("Hugging Face model ID or local model directory", baseModel));
         if (baseModel.empty() || (baseModel.find('/') == std::string::npos && !fs::is_directory(baseModel)))
             throw std::runtime_error("Base model must be a Hugging Face org/model ID or existing local directory.");
         if (fs::is_directory(baseModel)) baseModel = fs::canonical(baseModel).string();
-        epochs = askInteger("Training epochs (1-999999)", epochs, 1, 999999);
-        steps = askInteger("Training steps (0=use epochs; otherwise max steps)", steps, 0, 999999);
-        sequence = askInteger("Maximum sequence length (128-131072)", sequence, 128, 131072);
+        section("Step 4 of 5 | Training");
+        info("Epochs are dataset passes. Set steps to 0 to train by epochs instead.");
+        epochs = askInteger("Number of epochs (1-999999)", epochs, 1, 999999);
+        steps = askInteger("Maximum training steps (0=use epochs)", steps, 0, 999999);
+        sequence = askInteger("Maximum context length in tokens (128-131072)", sequence, 128, 131072);
+        section("Step 5 of 5 | Ollama defaults");
+        info("These settings are used when creating the Ollama model after export.");
         temperature = askTemperature(temperature);
         systemPrompt = promptValue("Ollama system prompt", systemPrompt);
         if (systemPrompt.find("\"\"\"") != std::string::npos || systemPrompt.find('\0') != std::string::npos)
@@ -729,18 +867,24 @@ int build(const fs::path& workspace) {
                   << paint("  Dataset:   ", kYaleBlue) << paint(dataset.string(), kPaleSlate) << '\n'
                   << paint("  Training:  ", kYaleBlue)
                   << paint(steps == "0" ? epochs + " epoch(s)" : steps + " step(s)", kPaleSlate) << '\n'
-                  << paint("  Context:   ", kYaleBlue) << paint(sequence + " tokens", kPaleSlate) << '\n';
+                  << paint("  Context:   ", kYaleBlue) << paint(sequence + " tokens", kPaleSlate) << '\n'
+                  << paint("  Save to:   ", kYaleBlue)
+                  << paint((appDir / "Runs" / botName).string(), kPaleSlate) << '\n';
         if (confirm("Start this training run?", true)) break;
 
+        section("Review changes");
+        std::cout << ' ' << paint("1)", kSeagrass) << ' '
+                  << paint("Change dataset or training settings", kPaleSlate) << '\n'
+                  << ' ' << paint("2)", kSeagrass) << ' '
+                  << paint("Quit without starting", kPaleSlate) << '\n';
         while (true) {
-            const std::string next = lower(promptValue(
-                "Next action: re-enter parameters (r) or quit (q)", "q"));
-            if (next == "q") return 0;
-            if (next == "r") {
+            const std::string next = lower(readLine("? Choose 1 or 2 [2]: "));
+            if (next.empty() || next == "2" || next == "q") return 0;
+            if (next == "1" || next == "r") {
                 datasetValue = dataset.string();
                 break;
             }
-            info("Enter r to re-enter parameters or q to quit.");
+            info("Enter 1 to change settings or 2 to quit.");
         }
     }
 
@@ -816,8 +960,11 @@ int build(const fs::path& workspace) {
         if (entry != runDir && numericName(entry.filename().string())) fs::remove_all(entry);
     }
     section("Stage 1/2 | Fine-tuning");
+    notice("Training metrics will be shown live; full logs are saved to " + eventPath.string());
+    notice("Preparing the model and tokenizer can take several minutes. Progress will update in place below.");
     workerRun("train");
     section("Stage 2/2 | GGUF export");
+    notice("Export progress will be shown live; full logs are saved to " + eventPath.string());
     workerRun("export");
     std::ifstream manifestStream(runDir / "gguf" / "export_manifest.json");
     std::ostringstream manifestContents;
@@ -1023,6 +1170,13 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0)
         throw std::runtime_error("Another AarForge operation is using this workspace.");
 
+    const fs::path packagedSplash = appRoot / "assets" / "ascii-logo.ans";
+    if (!fs::is_regular_file(packagedSplash))
+        throw std::runtime_error("Packaged splash image is missing: " + packagedSplash.string());
+    fs::create_directories(app / "assets");
+    fs::copy_file(packagedSplash, app / "assets" / "ascii-logo.ans",
+                  fs::copy_options::overwrite_existing);
+
     const fs::path packagedWorker = appRoot / "python" / "worker.py";
     if (!fs::is_regular_file(packagedWorker)) throw std::runtime_error("Packaged Python ML backend is missing: " + packagedWorker.string());
     fs::copy_file(packagedWorker, app / "worker.py", fs::copy_options::overwrite_existing);
@@ -1080,7 +1234,9 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
     const bool nvidiaDevice = nvidia &&
         captured({nvidia->string(), "--query-gpu=name", "--format=csv,noheader"}).status == 0;
     const bool amd = fs::exists("/dev/kfd");
+    section("Step 2 of 2 | GPU");
     if (nvidiaDevice && amd) {
+        info("Choose which GPU backend AarForge should prepare.");
         const std::string choice = lower(promptValue("GPU backend: nvidia or amd (AMD support is not guaranteed)", "nvidia"));
         if (choice != "nvidia" && choice != "amd") throw std::runtime_error("Choose nvidia or amd.");
         accelerator = choice;
@@ -1089,29 +1245,37 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
         warn("AMD GPU detected. AarForge's ROCm path is experimental and may not work with every GPU/driver/model.");
     } else if (!nvidiaDevice) {
         warn("No NVIDIA GPU or AMD ROCm device node detected. Setup can continue, but training requires a compatible accelerator.");
+        info("Choose the backend you plan to use. You can finish setup without a GPU.");
         accelerator = lower(promptValue("Select backend to prepare (nvidia or amd)", "nvidia"));
         if (accelerator != "nvidia" && accelerator != "amd") throw std::runtime_error("Choose nvidia or amd.");
     }
+    section("Installing dependencies");
+    notice("This can take a while. AarForge will verify the Python environment before finishing.");
     setupEnvironment(workspace, accelerator);
     warnMissingExportTools();
     writeSettings(app / "runtime.json", {{"accelerator", accelerator}, {"version", AARFORGE_VERSION}});
     ensurePermissions(app / "runtime.json", fs::perms::owner_read | fs::perms::owner_write);
     installOllamaIfRequested();
-    info("Workspace installed at " + workspace.string());
-    info("Start the build wizard with: " + (workspace / "build").string());
+    section("Workspace ready");
+    success("AarForge is installed.");
+    info("Workspace: " + workspace.string());
+    info("To start training: cd " + workspace.string() + " && ./build");
+    info("Run files: " + (app / "Runs").string());
+    info("Run logs: " + (app / "Logs").string());
     close(lock);
 }
 
 int installer(const fs::path& executable) {
     const fs::path appRoot = fs::canonical(executable).parent_path();
-    section("AarForge installer " + std::string(AARFORGE_VERSION));
+    section("Install | Choose workspace");
     const fs::path current = fs::current_path();
+    notice("Pick the folder where you want to train and save models.");
     std::cout << ' ' << paint("1)", kSeagrass) << ' '
-              << paint("Use the directory you ran aarforge-install from: ", kPaleSlate)
+              << paint("Use this folder: ", kPaleSlate)
               << paint(current.string(), kYaleBlue) << '\n'
               << ' ' << paint("2)", kSeagrass) << ' '
-              << paint("Choose another workspace directory", kPaleSlate) << '\n';
-    const std::string selection = readLine("? Workspace location [1]: ");
+              << paint("Browse for another folder", kPaleSlate) << '\n';
+    const std::string selection = readLine("? Choose 1 or 2, or enter a folder path [1]: ");
     fs::path workspace = current;
     if (selection == "2") workspace = chooseWorkspaceDirectory();
     else if (!selection.empty() && selection != "1") {
@@ -1126,12 +1290,32 @@ int installer(const fs::path& executable) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc > 1 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "-V")) {
+        bool noSplash = false;
+        bool showHelp = false;
+        bool showVersion = false;
+        for (int index = 1; index < argc; ++index) {
+            const std::string argument = argv[index];
+            if (argument == "--no-splash") noSplash = true;
+            else if (argument == "--help" || argument == "-h") showHelp = true;
+            else if (argument == "--version" || argument == "-V") showVersion = true;
+            else if (argument == "--workspace") ++index;
+        }
+
+        const fs::path invocationPath(argv[0]);
+        const std::string invokedAs = invocationPath.filename().string();
+        const auto locatedExecutable = invocationPath.has_parent_path()
+            ? std::optional<fs::path>(invocationPath)
+            : findExecutable(invocationPath.string());
+        if (!locatedExecutable) throw std::runtime_error("Could not locate the AarForge executable.");
+        const fs::path executable = fs::canonical(*locatedExecutable);
+        if (!noSplash) showSplash(executable);
+
+        if (showVersion) {
             std::cout << paint("AarForge", std::string(kColorBold) + kSeagrass)
                       << ' ' << paint(AARFORGE_VERSION, kPaleSlate) << '\n';
             return 0;
         }
-        if (argc > 1 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
+        if (showHelp) {
             std::cout << paint("AarForge", std::string(kColorBold) + kSeagrass) << ' '
                       << paint(AARFORGE_VERSION, kPaleSlate) << "\n\n"
                       << "Usage:\n"
@@ -1140,26 +1324,29 @@ int main(int argc, char** argv) {
                       << "\nRun aarforge-build inside the workspace or pass --workspace DIR.\n";
             return 0;
         }
-        const fs::path invocationPath(argv[0]);
-        const std::string invokedAs = invocationPath.filename().string();
-        const auto locatedExecutable = invocationPath.has_parent_path()
-            ? std::optional<fs::path>(invocationPath)
-            : findExecutable(invocationPath.string());
-        if (!locatedExecutable) throw std::runtime_error("Could not locate the AarForge executable.");
-        const fs::path executable = fs::canonical(*locatedExecutable);
-        const bool buildCommand = invokedAs == "build" || invokedAs == "aarforge-build" ||
-                                  executable.filename() == "build";
+        bool buildCommand = invokedAs == "build" || invokedAs == "aarforge-build" ||
+                            executable.filename() == "build";
         int firstOption = 1;
         if (!buildCommand && argc > 1 && std::string(argv[1]) == "build") {
             firstOption = 2;
-        } else if (!buildCommand) {
+            buildCommand = true;
+        }
+        if (!buildCommand) {
+            for (int index = firstOption; index < argc; ++index) {
+                if (std::string(argv[index]) != "--no-splash") {
+                    throw std::runtime_error("Unknown installer option: " + std::string(argv[index]) +
+                                             ". Use --help for usage.");
+                }
+            }
             return installer(executable);
         }
 
         fs::path workspace = fs::current_path();
         for (int index = firstOption; index < argc; ++index) {
             const std::string argument = argv[index];
-            if (argument == "--workspace") {
+            if (argument == "--no-splash") {
+                continue;
+            } else if (argument == "--workspace") {
                 if (index + 1 >= argc) throw std::runtime_error("--workspace requires a directory path.");
                 workspace = expandHome(argv[++index]);
             } else {
