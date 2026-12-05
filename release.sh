@@ -63,7 +63,9 @@ RELEASE_DIR="$RELEASE_ROOT/$RELEASE_VERSION"
 [[ ! -e "$RELEASE_DIR" && ! -L "$RELEASE_DIR" ]] ||
     die "Release directory already exists: $RELEASE_DIR"
 
-for source in VERSION setup.sh LICENSE assets/ascii-logo.ans; do
+for source in VERSION setup.sh LICENSE assets/ascii-logo.ans \
+              assets/Install-linux-x86-64.md assets/Install-linux-x86.md \
+              assets/Install-windows-x86-64.md; do
     [[ -f "$ROOT_DIR/$source" ]] ||
         die "Required release file is missing: $ROOT_DIR/$source"
 done
@@ -109,7 +111,9 @@ PACKAGE_DIR="$STAGE_DIR/AarForge"
 RELEASE_CONTENTS="$STAGE_DIR/output"
 mkdir -p -- "$PACKAGE_DIR/assets" "$PACKAGE_DIR/builds/$RELEASE_VERSION/assets" \
     "$PACKAGE_DIR/builds/$RELEASE_VERSION/python" "$RELEASE_CONTENTS"
-cp -p -- "$ROOT_DIR/setup.sh" "$ROOT_DIR/LICENSE" "$ROOT_DIR/VERSION" "$PACKAGE_DIR/"
+cp -p -- "$ROOT_DIR/setup.sh" "$ROOT_DIR/LICENSE" \
+    "$ROOT_DIR/VERSION" "$PACKAGE_DIR/"
+cp -p -- "$ROOT_DIR/assets/Install-linux-x86-64.md" "$PACKAGE_DIR/Install.md"
 cp -p -- "$ROOT_DIR/assets/ascii-logo.ans" "$PACKAGE_DIR/assets/"
 cp -p -- "$BUILD_OUTPUT_DIR/aarforge-install" "$BUILD_OUTPUT_DIR/build" \
     "$PACKAGE_DIR/builds/$RELEASE_VERSION/"
@@ -154,14 +158,16 @@ PY
 
 ARCHIVE_X64="$RELEASE_CONTENTS/AarForge-linux-x86-64.zip"
 ARCHIVE_X86="$RELEASE_CONTENTS/AarForge-linux-x86.zip"
-ARCHIVE_WINDOWS="$RELEASE_CONTENTS/AarForge-windows-x86-64.zip"
+ARCHIVE_WINDOWS="$RELEASE_CONTENTS/AarForge-windows-x86-64-compile-check.zip"
 create_zip "$PACKAGE_DIR" "$ARCHIVE_X64"
 write_checksum "$ARCHIVE_X64"
 
 PACKAGE_X86="$STAGE_DIR/AarForge-x86"
 mkdir -p -- "$PACKAGE_X86/assets" "$PACKAGE_X86/builds/$RELEASE_VERSION/assets" \
     "$PACKAGE_X86/builds/$RELEASE_VERSION/python"
-cp -p -- "$ROOT_DIR/setup.sh" "$ROOT_DIR/LICENSE" "$ROOT_DIR/VERSION" "$PACKAGE_X86/"
+cp -p -- "$ROOT_DIR/setup.sh" "$ROOT_DIR/LICENSE" \
+    "$ROOT_DIR/VERSION" "$PACKAGE_X86/"
+cp -p -- "$ROOT_DIR/assets/Install-linux-x86.md" "$PACKAGE_X86/Install.md"
 cp -p -- "$ROOT_DIR/assets/ascii-logo.ans" "$PACKAGE_X86/assets/"
 cp -p -- "$BUILD_OUTPUT_DIR/linux-x86/aarforge-install" \
     "$BUILD_OUTPUT_DIR/linux-x86/build" "$PACKAGE_X86/builds/$RELEASE_VERSION/"
@@ -175,8 +181,9 @@ write_checksum "$ARCHIVE_X86"
 
 PACKAGE_WINDOWS="$STAGE_DIR/AarForge-windows-x86-64"
 mkdir -p -- "$PACKAGE_WINDOWS"
+cp -p -- "$ROOT_DIR/assets/Install-windows-x86-64.md" "$PACKAGE_WINDOWS/Install.md"
 cp -p -- "$BUILD_OUTPUT_DIR/windows-x86-64/aarforge-windows-x86-64.exe" "$PACKAGE_WINDOWS/"
-create_zip "$PACKAGE_WINDOWS" "$ARCHIVE_WINDOWS" "AarForge-windows-x86-64"
+create_zip "$PACKAGE_WINDOWS" "$ARCHIVE_WINDOWS" "AarForge-windows-x86-64-compile-check"
 write_checksum "$ARCHIVE_WINDOWS"
 
 mv -T -n -- "$RELEASE_CONTENTS" "$RELEASE_DIR"
@@ -198,6 +205,6 @@ printf '\n[OK] AarForge %s is ready:\n' "$RELEASE_VERSION"
 printf '  Directory: %s\n' "$RELEASE_DIR"
 printf '  Linux x86-64: %s\n' "$RELEASE_DIR/AarForge-linux-x86-64.zip"
 printf '  Linux x86:    %s\n' "$RELEASE_DIR/AarForge-linux-x86.zip"
-printf '  Windows check: %s\n' "$RELEASE_DIR/AarForge-windows-x86-64.zip"
+printf '  Windows check: %s\n' "$RELEASE_DIR/AarForge-windows-x86-64-compile-check.zip"
 printf '  Git tag:   %s (pushed to origin)\n' "$RELEASE_TAG"
 printf 'Updated %s to %s.\n' "$VERSION_FILE" "$RELEASE_VERSION"

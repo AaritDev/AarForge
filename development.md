@@ -35,7 +35,7 @@ AarForge/
 ├── src/
 │   ├── ++/              # C++ CLI, tests, and Windows compile checks
 │   └── python/          # Training worker and Python tests
-├── assets/              # Logo, palette, and other packaged assets
+├── assets/              # Logo, palette, and platform-specific install guides
 ├── legacy/              # Archived shell workflow; not used by current commands
 ├── builds/<version>/    # Local compiled outputs (git-ignored)
 └── release/<version>/   # Release archives and checksums (git-ignored)
@@ -94,11 +94,10 @@ Release packaging is handled by `release.sh`.
 The release process:
 
 1. Determines the release version.
-2. Builds the required release binaries.
-3. Packages the release files.
-4. Generates checksums.
-5. Creates a Git tag for the release.
-6. Runs `git push origin --tag` to push the tag to the `origin` remote.
+2. Builds Linux x86-64, Linux x86, and Windows compile-check binaries.
+3. Copies the matching `assets/Install-<platform>.md` to each ZIP as `Install.md`.
+4. Generates a SHA-256 checksum for each ZIP.
+5. Creates and pushes an annotated Git tag for the release.
 
 Release outputs are stored under:
 
@@ -106,7 +105,10 @@ Release outputs are stored under:
 release/<version>/
 ```
 
-The release directory contains the packaged ZIP archive and its checksum.
+The release directory contains three ZIP archives and their matching checksums.
+The Linux ZIPs include platform-specific install steps. The Windows archive is
+only a MinGW compile-check executable and a note that proper Windows support is
+coming later; it is not a Windows AarForge app.
 
 **Important:** Release packaging pushes Git tags to `origin`, but does not upload release archives or publish a GitHub Release. Those operations must be performed separately if required.
 
@@ -134,7 +136,7 @@ AarForge development primarily targets Linux.
 Release packaging also includes cross-platform compilation requirements:
 
 - **Linux x86:** Requires a multilib toolchain capable of compiling with `g++ -m32`.
-- **Windows x86-64:** Requires MinGW-w64 and `x86_64-w64-mingw32-g++`.
+- **Windows x86-64:** Requires MinGW-w64 and `x86_64-w64-mingw32-g++`. This target only verifies a small Windows compile-check executable; the main AarForge CLI is not Windows-compatible yet.
 
 The Windows compilation entry point is maintained under `src/++/`.
 
