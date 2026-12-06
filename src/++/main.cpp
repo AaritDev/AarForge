@@ -1490,8 +1490,8 @@ void installOllamaIfRequested() {
 #endif
 }
 
-bool hasVisualStudioCppBuildTools() {
 #ifdef _WIN32
+bool hasVisualStudioCppBuildTools() {
     const DWORD size = GetEnvironmentVariableW(L"ProgramFiles(x86)", nullptr, 0);
     if (size == 0) return false;
     std::vector<wchar_t> programFiles(size);
@@ -1505,9 +1505,6 @@ bool hasVisualStudioCppBuildTools() {
         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"
     });
     return result.status == 0 && !trim(result.output).empty();
-#else
-    return true;
-#endif
 }
 
 std::vector<std::string> missingWindowsExportTools() {
@@ -1518,6 +1515,7 @@ std::vector<std::string> missingWindowsExportTools() {
     if (!hasVisualStudioCppBuildTools()) missing.emplace_back("Visual Studio C++ Build Tools");
     return missing;
 }
+#endif
 
 void requireWindowsExportTools() {
 #ifdef _WIN32
