@@ -45,6 +45,18 @@ class HardLinkTests(unittest.TestCase):
 
 
 class PythonRuntimeTests(unittest.TestCase):
+    def test_preflight_reports_missing_gguf_conversion_dependencies(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(worker.sys, "version_info", (3, 13, 0, "final", 0)):
+            with patch.object(worker.sys, "version", "3.13.0"):
+                with patch(
+                    "importlib.util.find_spec",
+                    side_effect=lambda name: None if name == "mistral_common" else object(),
+                ):
+                    with self.assertRaisesRegex(SystemExit, "mistral_common.*Re-run aarforge-install"):
+                        worker.preflight()
+
     def test_windows_rejects_python_versions_without_supported_wheels(self) -> None:
         with patch.object(worker.sys, 'platform', 'win32'):
             with patch.object(worker.sys, 'version_info', (3, 13, 0, 'final', 0)):

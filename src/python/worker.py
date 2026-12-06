@@ -97,6 +97,15 @@ def _warmup_steps(total_training_steps: int) -> int:
     return (total_training_steps * 3 + 99) // 100
 
 
+def _module_available(name: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _create_hard_link(source: Path, destination: Path, description: str) -> None:
     try:
         os.link(source, destination)
@@ -105,8 +114,6 @@ def _create_hard_link(source: Path, destination: Path, description: str) -> None
 
 
 def preflight(require_device: bool = False) -> None:
-    import importlib.util
-
     if sys.platform == "win32" and sys.version_info[:2] != (3, 12):
         fail(f"AarForge on Windows requires Python 3.12; found {sys.version.split()[0]}.")
     if sys.platform != "win32" and (sys.version_info < (3, 10) or sys.version_info >= (3, 14)):
@@ -121,8 +128,12 @@ def preflight(require_device: bool = False) -> None:
         "peft",
         "bitsandbytes",
         "huggingface_hub",
+        "gguf",
+        "google.protobuf",
+        "sentencepiece",
+        "mistral_common",
     )
-    missing = [name for name in required if importlib.util.find_spec(name) is None]
+    missing = [name for name in required if not _module_available(name)]
     if missing:
         fail("Missing Python dependencies: " + ", ".join(missing) + ". Re-run aarforge-install.")
 

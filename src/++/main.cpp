@@ -165,6 +165,12 @@ std::vector<wchar_t> windowsEnvironmentBlock(
         values[item.substr(0, separator)] = item.substr(separator + 1);
     }
     FreeEnvironmentStringsW(environment);
+    const auto deprecatedAllocator = values.find(L"PYTORCH_CUDA_ALLOC_CONF");
+    if (deprecatedAllocator != values.end()) {
+        if (values.find(L"PYTORCH_ALLOC_CONF") == values.end())
+            values[L"PYTORCH_ALLOC_CONF"] = deprecatedAllocator->second;
+        values.erase(deprecatedAllocator);
+    }
     values[L"PYTHONUNBUFFERED"] = L"1";
     values[L"PYTHONUTF8"] = L"1";
     for (const auto& [key, value] : overrides) {
@@ -564,8 +570,13 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
             static const std::regex errorPattern(
                 R"(\b(ERROR|FAIL|FAILURE|FAILED|EXCEPTION|TRACEBACK)\b)", std::regex_constants::icase);
             static const std::regex warningPattern(R"(\b(WARNING|WARN)\b)", std::regex_constants::icase);
-            if (std::regex_search(line, errorPattern)) severity = "ERROR";
-            else if (std::regex_search(line, warningPattern)) severity = "WARN";
+            if (line.find("Cache check failed: tokenizer.model not found in local cache.") != std::string::npos) {
+                severity = "INFO";
+            } else if (std::regex_search(line, warningPattern)) {
+                severity = "WARN";
+            } else if (std::regex_search(line, errorPattern)) {
+                severity = "ERROR";
+            }
             log->write(stage, severity, line);
         }
         if (!display) return;
@@ -1683,7 +1694,8 @@ void setupEnvironment(const fs::path& workspace, const std::string& accelerator)
         result = runProgram({pathText(*uv), "pip", "install", "--python", python,
                              "--overrides", pathText(overrides),
                              "unsloth[amd]==" + std::string(kUnslothVersion),
-                             "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
+                             "transformers<=5.17.0", "trl<=1.15.0", "gguf",
+                             "protobuf", "sentencepiece", "mistral_common"});
     } else {
 #ifdef _WIN32
         result = runProgram({pathText(*uv), "pip", "install", "--python", python,
@@ -1693,12 +1705,14 @@ void setupEnvironment(const fs::path& workspace, const std::string& accelerator)
                              "unsloth==" + std::string(kUnslothVersion),
                              "torch==2.9.1+cu128", "torchvision==0.24.1+cu128",
                              "torchaudio==2.9.1+cu128",
-                             "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
+                             "transformers<=5.17.0", "trl<=1.15.0", "gguf",
+                             "protobuf", "sentencepiece", "mistral_common"});
 #else
         result = runProgram({pathText(*uv), "pip", "install", "--python", python,
                              "--upgrade", "--reinstall",
                              "unsloth==" + std::string(kUnslothVersion),
-                             "torch<2.15", "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
+                             "torch<2.15", "transformers<=5.17.0", "trl<=1.15.0", "gguf",
+                             "protobuf", "sentencepiece", "mistral_common"});
 #endif
     }
     if (result.status != 0) throw std::runtime_error("AarForge Python dependency installation failed.");

@@ -21,6 +21,10 @@ AMD ROCm support is experimental.
    aarforge-install.cmd
    ```
 
+   If AarForge is already installed in a workspace, run `aarforge-install.cmd`
+   there once after updating AarForge so its GGUF export dependencies are installed
+   before training.
+
 5. Before your first training run on this machine, install these GGUF export
    tools:
 
