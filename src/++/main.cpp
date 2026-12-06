@@ -1166,6 +1166,8 @@ bool hasAmdDevice() {
 #endif
 }
 
+void requireWindowsExportTools();
+
 int build(const fs::path& workspace) {
     const fs::path appDir = workspace / "AarForge";
     const fs::path settingsPath = appDir / "settings.json";
@@ -1255,7 +1257,10 @@ int build(const fs::path& workspace) {
                   << paint("  Context:   ", kYaleBlue) << paint(sequence + " tokens", kPaleSlate) << '\n'
                   << paint("  Save to:   ", kYaleBlue)
                   << paint(pathText(modelRuns), kPaleSlate) << '\n';
-        if (confirm("Start this training run?", true)) break;
+        if (confirm("Start this training run?", true)) {
+            requireWindowsExportTools();
+            break;
+        }
 
         section("Review changes");
         std::cout << ' ' << paint("1)", kSeagrass) << ' '
@@ -1485,21 +1490,65 @@ void installOllamaIfRequested() {
 #endif
 }
 
+bool hasVisualStudioCppBuildTools() {
+#ifdef _WIN32
+    const DWORD size = GetEnvironmentVariableW(L"ProgramFiles(x86)", nullptr, 0);
+    if (size == 0) return false;
+    std::vector<wchar_t> programFiles(size);
+    const DWORD length = GetEnvironmentVariableW(L"ProgramFiles(x86)", programFiles.data(), size);
+    if (length == 0 || length >= size) return false;
+    const fs::path vswhere = fs::path(std::wstring(programFiles.data(), length)) /
+                             "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
+    if (!fs::is_regular_file(vswhere)) return false;
+    const ProcessResult result = captured({
+        pathText(vswhere), "-latest", "-products", "*", "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"
+    });
+    return result.status == 0 && !trim(result.output).empty();
+#else
+    return true;
+#endif
+}
+
+std::vector<std::string> missingWindowsExportTools() {
+    std::vector<std::string> missing;
+    for (const char* tool : {"git.exe", "cmake.exe", "ninja.exe"}) {
+        if (!findExecutable(tool)) missing.emplace_back(tool);
+    }
+    if (!hasVisualStudioCppBuildTools()) missing.emplace_back("Visual Studio C++ Build Tools");
+    return missing;
+}
+
+void requireWindowsExportTools() {
+#ifdef _WIN32
+    const auto missing = missingWindowsExportTools();
+    if (missing.empty()) return;
+    std::ostringstream message;
+    message << "GGUF export cannot start because Windows build tools are missing:";
+    for (const auto& tool : missing) message << ' ' << tool;
+    message << ". Install Git, CMake, Ninja, and Visual Studio 2022 Build Tools "
+               "with the Desktop development with C++ workload, then reopen PowerShell. "
+               "Unsloth's automatic winget installation failed during the previous export.";
+    throw std::runtime_error(message.str());
+#endif
+}
+
 void warnMissingExportTools() {
     std::vector<std::string> missing;
 #ifdef _WIN32
-    for (const char* tool : {"git.exe", "cmake.exe", "ninja.exe"}) {
+    missing = missingWindowsExportTools();
 #else
     for (const char* tool : {"git", "cmake", "make", "c++"}) {
-#endif
         if (!findExecutable(tool)) missing.emplace_back(tool);
     }
+#endif
     if (!missing.empty()) {
         std::ostringstream message;
         message << "Missing GGUF export build tools:";
         for (const auto& tool : missing) message << ' ' << tool;
 #ifdef _WIN32
-        message << ". Install Git, CMake, Ninja, and Visual Studio C++ Build Tools; GGUF export may fail.";
+        message << ". Install Git, CMake, Ninja, and Visual Studio 2022 Build Tools "
+                   "with the Desktop development with C++ workload before training.";
 #else
         message << ". Install them with your distribution package manager; GGUF export may fail.";
 #endif

@@ -21,7 +21,18 @@ AMD ROCm support is experimental.
    aarforge-install.cmd
    ```
 
-5. Start training:
+5. Before training, install the Windows GGUF export tools once. In PowerShell:
+
+   ```powershell
+   winget install --id Git.Git --exact
+   winget install --id Kitware.CMake --exact
+   winget install --id Ninja-build.Ninja --exact
+   winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+   This installs Visual Studio's C++ build tools, which Unsloth needs to export
+   GGUF models. Reopen PowerShell after installation.
+6. Start training:
 
    ```powershell
    aarforge-build.cmd

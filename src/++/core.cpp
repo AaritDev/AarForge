@@ -51,7 +51,7 @@ std::string parseString(const std::string& input, std::size_t& offset) {
                 }
                 unsigned int codepoint = 0;
                 for (int i = 0; i < 4; ++i) {
-                    const char digit = input[offset++];
+                    const char digit = input[offset++];7
                     codepoint <<= 4;
                     if (digit >= '0' && digit <= '9') codepoint += digit - '0';
                     else if (digit >= 'a' && digit <= 'f') codepoint += digit - 'a' + 10;

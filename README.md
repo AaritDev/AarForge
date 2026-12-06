@@ -257,7 +257,7 @@ Contributor instructions, including how to build, test, and create a release pac
 - **Setup cannot build AarForge:** On Linux, install `make` and a C++20 compiler, then rerun `./setup.sh`. On Windows source checkouts, install MinGW-w64 and rerun `.\setup.ps1`; release ZIPs already include Windows binaries.
 - **Dependency or Python preflight fails:** Rerun `aarforge-install` in the workspace and review the reported package or environment error. Do not delete a `.venv.backup-*` directory until you no longer need the preserved environment.
 - **GPU preflight fails:** Confirm the NVIDIA driver is available to `nvidia-smi`, or (for AMD) that a compatible ROCm driver and PyTorch setup are available. AMD support is experimental and is not guaranteed.
-- **GGUF export fails:** On Linux, install `git`, `cmake`, `make`, and a C++ compiler. On Windows, install Git, CMake, Ninja, and Visual Studio C++ Build Tools, then run `aarforge-build` again.
+- **GGUF export fails:** On Linux, install `git`, `cmake`, `make`, and a C++ compiler. On Windows, install Git, CMake, Ninja, and Visual Studio 2022 Build Tools with the Desktop development with C++ workload. AarForge checks for these before training; see the Windows install guide for the `winget` commands.
 - **Ollama is unavailable:** Training and GGUF export can still finish. Install and start Ollama later, then use the generated `Modelfile` to create the model.
 
 ## Technology Stack
