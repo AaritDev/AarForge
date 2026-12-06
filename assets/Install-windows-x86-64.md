@@ -21,17 +21,25 @@ AMD ROCm support is experimental.
    aarforge-install.cmd
    ```
 
-5. Before training, install the Windows GGUF export tools once. In PowerShell:
+5. Before your first training run on this machine, install these GGUF export
+   tools:
 
-   ```powershell
-   winget install --id Git.Git --exact
-   winget install --id Kitware.CMake --exact
-   winget install --id Ninja-build.Ninja --exact
-   winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-   ```
+   - Install [Git for Windows](https://git-scm.com/downloads/win). In setup,
+     choose **Git from the command line and also from 3rd-party software**.
+     If Git is already installed with the Git-Bash-only option, rerun its
+     installer and enable this command-line option.
+   - Install [CMake](https://cmake.org/download/).
+   - Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
+     In the installer, select the **Desktop development with C++** workload.
+   - In PowerShell, install Ninja:
 
-   This installs Visual Studio's C++ build tools, which Unsloth needs to export
-   GGUF models. Reopen PowerShell after installation.
+     ```powershell
+     winget install --id Ninja-build.Ninja --exact
+     ```
+
+   Reopen PowerShell after installation so the tools are available on PATH.
+   Git Bash is an optional shell; AarForge does not launch it. AarForge checks
+   that `git.exe` is available on PATH and runs it directly.
 6. Start training:
 
    ```powershell

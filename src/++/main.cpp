@@ -20,6 +20,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1507,10 +1508,20 @@ bool hasVisualStudioCppBuildTools() {
     return result.status == 0 && !trim(result.output).empty();
 }
 
+bool windowsToolRuns(const char* name) {
+    const auto executable = findExecutable(name);
+    if (!executable) return false;
+    const ProcessResult result = captured({pathText(*executable), "--version"});
+    return result.status == 0 && !trim(result.output).empty();
+}
+
 std::vector<std::string> missingWindowsExportTools() {
     std::vector<std::string> missing;
-    for (const char* tool : {"git.exe", "cmake.exe", "ninja.exe"}) {
-        if (!findExecutable(tool)) missing.emplace_back(tool);
+    for (const auto& [executable, label] : {
+             std::pair{"git.exe", "Git"},
+             std::pair{"cmake.exe", "CMake"},
+             std::pair{"ninja.exe", "Ninja"}}) {
+        if (!windowsToolRuns(executable)) missing.emplace_back(label);
     }
     if (!hasVisualStudioCppBuildTools()) missing.emplace_back("Visual Studio C++ Build Tools");
     return missing;
@@ -1524,9 +1535,11 @@ void requireWindowsExportTools() {
     std::ostringstream message;
     message << "GGUF export cannot start because Windows build tools are missing:";
     for (const auto& tool : missing) message << ' ' << tool;
-    message << ". Install Git, CMake, Ninja, and Visual Studio 2022 Build Tools "
-               "with the Desktop development with C++ workload, then reopen PowerShell. "
-               "Unsloth's automatic winget installation failed during the previous export.";
+    message << ". Git Bash is not used; install Git for Windows with its command-line "
+               "option enabled so git.exe is on PATH. Install CMake, Ninja, and Visual "
+               "Studio 2022 Build Tools with the Desktop development with C++ workload, "
+               "then reopen PowerShell. Unsloth's automatic winget installation failed "
+               "during the previous export.";
     throw std::runtime_error(message.str());
 #endif
 }
@@ -1545,8 +1558,9 @@ void warnMissingExportTools() {
         message << "Missing GGUF export build tools:";
         for (const auto& tool : missing) message << ' ' << tool;
 #ifdef _WIN32
-        message << ". Install Git, CMake, Ninja, and Visual Studio 2022 Build Tools "
-                   "with the Desktop development with C++ workload before training.";
+        message << ". Make Git for Windows' command-line executable available on PATH; "
+                   "Git Bash is not required. Install CMake, Ninja, and Visual Studio 2022 "
+                   "Build Tools with the Desktop development with C++ workload before training.";
 #else
         message << ". Install them with your distribution package manager; GGUF export may fail.";
 #endif
