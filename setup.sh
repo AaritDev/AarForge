@@ -492,8 +492,8 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 [[ -n "${HOME:-}" && -d "$HOME" ]] || die 'HOME must point to an existing directory.'
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-    die "Invalid version '$VERSION'; expected MAJOR.MINOR.PATCH."
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] ||
+    die "Invalid version '$VERSION'; expected a version such as 1.2.3 or 1.2.3-beta.2."
 
 [[ "$(uname -s)" == Linux ]] || die 'AarForge setup currently supports Linux only.'
 for tool in flock readlink realpath grep find sort cp install ln; do

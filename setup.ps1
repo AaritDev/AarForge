@@ -184,8 +184,9 @@ try {
         }
         $version = (Get-Content -LiteralPath $versionFile -Raw).Trim()
     }
-    if ($version -notmatch '^\d+\.\d+\.\d+$') {
-        throw "Invalid version '$version'; expected MAJOR.MINOR.PATCH."
+    $versionPattern = '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+    if ($version -notmatch $versionPattern) {
+        throw "Invalid version '$version'; expected a version such as 1.2.3 or 1.2.3-beta.2."
     }
     foreach ($required in @('LICENSE', 'assets\ascii-logo.ans')) {
         $requiredPath = Join-Path $scriptRoot $required
@@ -290,7 +291,8 @@ try {
             Assert-NotReparsePoint $commandPath
             $existing = Get-Content -LiteralPath $commandPath -Raw
             $expected = [regex]::Escape('"%~dp0..\lib\aarforge\') +
-                '\d+\.\d+\.\d+\\' + [regex]::Escape($command.Target) + '" %\*'
+                '[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\\' +
+                [regex]::Escape($command.Target) + '" %\*'
             if ($existing -notmatch $expected) {
                 throw "Refusing to replace an unrelated command: $commandPath"
             }

@@ -28,7 +28,8 @@ VERSION_FILE="$ROOT_DIR/VERSION"
 [[ -f "$VERSION_FILE" ]] || die "Version file not found: $VERSION_FILE"
 IFS= read -r CURRENT_VERSION < "$VERSION_FILE" ||
     die "Could not read the version file: $VERSION_FILE"
-[[ "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+[[ "$CURRENT_VERSION" =~ $VERSION_PATTERN ]] ||
     die "Invalid version in $VERSION_FILE: $CURRENT_VERSION"
 
 [[ "$(uname -s)" == Linux ]] || die 'Release packaging currently supports Linux only.'
@@ -51,8 +52,8 @@ git -C "$ROOT_DIR" var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
 printf 'Release version [%s]: ' "$CURRENT_VERSION"
 IFS= read -r RELEASE_VERSION || die 'No release version was entered.'
 RELEASE_VERSION="${RELEASE_VERSION:-$CURRENT_VERSION}"
-[[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-    die "Invalid release version '$RELEASE_VERSION'; expected MAJOR.MINOR.PATCH."
+[[ "$RELEASE_VERSION" =~ $VERSION_PATTERN ]] ||
+    die "Invalid release version '$RELEASE_VERSION'; expected a version such as 1.2.3 or 1.2.3-beta.2."
 RELEASE_TAG="v$RELEASE_VERSION"
 if git -C "$ROOT_DIR" rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
     die "Git tag already exists: $RELEASE_TAG"

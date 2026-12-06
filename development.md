@@ -124,6 +124,8 @@ Ensure that your working tree and release configuration are correct before runni
 ## Version Management
 
 The root `VERSION` file contains the default project and release version.
+Release versions may include SemVer prerelease or build metadata, for example
+`1.2.3-beta.2` or `1.2.3+build.4`.
 
 Release outputs are organized by version, allowing multiple local builds and release packages to coexist:
 
