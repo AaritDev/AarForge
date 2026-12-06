@@ -97,11 +97,20 @@ def _warmup_steps(total_training_steps: int) -> int:
     return (total_training_steps * 3 + 99) // 100
 
 
+def _create_hard_link(source: Path, destination: Path, description: str) -> None:
+    try:
+        os.link(source, destination)
+    except OSError as exc:
+        fail(f"Could not create a hard link for {description}: {exc}")
+
+
 def preflight(require_device: bool = False) -> None:
     import importlib.util
 
-    if sys.version_info < (3, 10) or sys.version_info >= (3, 14):
-        fail(f"AarForge requires Python 3.10–3.13; found {sys.version.split()[0]}.")
+    if sys.platform == "win32" and sys.version_info[:2] != (3, 12):
+        fail(f"AarForge on Windows requires Python 3.12; found {sys.version.split()[0]}.")
+    if sys.platform != "win32" and (sys.version_info < (3, 10) or sys.version_info >= (3, 14)):
+        fail(f"AarForge on Linux requires Python 3.10–3.13; found {sys.version.split()[0]}.")
     required = (
         "packaging",
         "unsloth",
@@ -354,19 +363,21 @@ def export() -> None:
     }
     (output_dir / "export_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if len(valid) == 1:
-        (output_dir / "main.gguf").symlink_to(valid[0])
-        from_value = output_dir / "main.gguf"
+        alias = output_dir / "main.gguf"
+        if valid[0] != alias:
+            _create_hard_link(valid[0], alias, "the Ollama GGUF reference without copying the model")
+        from_value = alias
     else:
         import_dir = Path(os.environ["AARFORGE_RUN_DIR"]) / "ollama_import_shards"
         import_dir.mkdir(exist_ok=False)
         for path in valid:
-            (import_dir / path.name).symlink_to(path)
+            _create_hard_link(path, import_dir / path.name, f"GGUF shard {path.name}")
         from_value = import_dir / f"{next(iter(stems))}-*.gguf"
     prompt = os.environ["AARFORGE_SYSTEM_PROMPT"]
     if '"""' in prompt or "\x00" in prompt:
         fail("System prompt cannot contain triple quotes or NUL.")
     modelfile = (
-        f"FROM {from_value}\n\nSYSTEM \"\"\"{prompt}\"\"\"\n\n"
+        f"FROM {from_value.as_posix()}\n\nSYSTEM \"\"\"{prompt}\"\"\"\n\n"
         f"PARAMETER temperature {os.environ['AARFORGE_MODEL_TEMP']}\n"
     )
     (Path(os.environ["AARFORGE_RUN_DIR"]) / "Modelfile").write_text(modelfile, encoding="utf-8")

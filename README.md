@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/github-repo-blue?logo=github" alt="Github Repo">
   </a>
   <a href="https://www.python.org/">
-    <img src="https://img.shields.io/badge/python-3.13-blue.svg" alt="Python 3.13">
+    <img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-blue.svg" alt="Python 3.12 and 3.13">
   </a>
   <a href="https://www.gnu.org/licenses/gpl-3.0">
     <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3">
@@ -43,15 +43,15 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 
 ## Requirements
 
-- **Operating system:** Linux with Bash. The setup script currently supports Linux only.
-- **Setup tools:** Linux with Bash and standard command-line utilities. Installing from a source checkout also requires `make` and a C++20-capable compiler (`c++` or `g++`); the x86-64 release ZIP includes prebuilt commands and does not need a compiler to install.
+- **Operating system:** Linux x86-64 or Windows 11 x64.
+- **Setup tools:** Linux setup needs Bash and standard command-line utilities. Windows setup uses PowerShell and the prebuilt Windows release ZIP; building from a Windows source checkout requires MinGW-w64 `g++`.
 - **Network:** Internet access to download UV, Python packages, and the selected Hugging Face model.
-- **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is the supported configuration and works properly. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
+- **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is the supported configuration. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
 - **Memory:** 6 GB or more of VRAM is a rough recommendation; the actual requirement depends on the model, context length, and training settings.
 - **Disk:** Plan for at least 20 GB free to start. Model weights, package downloads, training artifacts, and export files can require substantially more. AarForge limits retained run artifacts, but it does not clear Python, Hugging Face, or Ollama data stored outside its run folders.
-- **GGUF export tools:** `git`, `cmake`, `make`, and a C++ compiler. The workspace installer warns if these are missing; GGUF export may fail without them.
+- **GGUF export tools:** Linux needs `git`, `cmake`, `make`, and a C++ compiler. Windows needs Git, CMake, Ninja, and Visual Studio C++ Build Tools. Setup warns about missing tools; GGUF export may fail without them.
 
-The workspace installer creates a Python 3.13 environment by default. Existing Python environments from 3.10 through 3.13 can be reused if they pass AarForge's dependency checks.
+Linux workspace setup creates a Python 3.13 environment by default and can reuse Python 3.10–3.13 environments. Windows setup uses Python 3.12 for the available CUDA and experimental ROCm packages; it only reuses Python 3.12 environments.
 
 ## Installation
 
@@ -62,9 +62,9 @@ git clone https://github.com/AaritDev/AarForge.git
 cd AarForge
 ```
 
-Alternatively, download the matching Linux ZIP from a published GitHub Release and follow its included `Install.md`. Releases provide x86-64 Linux and 32-bit x86 Linux packages; the 32-bit package requires a system capable of running 32-bit executables. The Windows ZIP is a compile-check artifact only, not a runnable AarForge application. Contributor build and release details are in [`development.md`](./development.md).
+Alternatively, download the matching ZIP from a published GitHub Release and follow its included `Install.md`. Releases provide x86-64 Linux, 32-bit x86 Linux, and native Windows 11 x64 packages; the 32-bit Linux package requires a system capable of running 32-bit executables. Contributor build and release details are in [`development.md`](./development.md).
 
-### 2. Install the AarForge commands
+### 2. Install the AarForge commands (Linux)
 
 ```bash
 ./setup.sh
@@ -84,9 +84,30 @@ To select a prefix without using the directory browser, or to see the available 
 
 The setup script can also be launched from another working directory by using its full path.
 
+### Windows 11 x64
+
+Download and extract `AarForge-windows-x86-64.zip` from a GitHub Release, then run `setup.ps1` from PowerShell:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+By default, setup installs under `%LOCALAPPDATA%\AarForge`, creates versioned `aarforge-install.cmd` and `aarforge-build.cmd` commands, and offers to add their folder to your user PATH. AarForge itself installs for your user and does not require administrator rights. Open a new PowerShell window after adding PATH.
+
+Create and install a workspace, then train:
+
+```powershell
+mkdir C:\AarForgeWorkspace
+cd C:\AarForgeWorkspace
+aarforge-install.cmd
+aarforge-build.cmd
+```
+
+Alternatively, run `.\build.exe` from that workspace. Windows NVIDIA support uses CUDA PyTorch. AMD ROCm on Windows is experimental and may not work with every Radeon card, driver, or model. Ollama is optional; setup offers to install it through `winget` when available.
+
 The installer and build CLI use the AarForge palette in interactive terminals. Set `NO_COLOR` to disable ANSI colors; redirected output stays uncolored.
 
-### 3. Install a workspace
+### 3. Install a workspace (Linux)
 
 ```bash
 mkdir -p ~/AarForgeWorkspace
@@ -201,8 +222,8 @@ An installed workspace contains files similar to:
 
 ```text
 workspace/
-├── .venv/
-├── build
+├── .venv/                 # Scripts\python.exe on Windows; bin/python on Linux
+├── build                  # build.exe on Windows
 ├── sample_dataset.jsonl
 └── AarForge/
     ├── settings.json
@@ -232,10 +253,11 @@ Contributor instructions, including how to build, test, and create a release pac
 ## Troubleshooting
 
 - **Command not found after setup:** Open a new terminal if setup added aliases. Otherwise, make sure the install prefix's `bin/` directory is on `PATH` or run the command by its full path.
-- **Setup cannot build AarForge:** Install `make` and a C++20 compiler, then rerun `./setup.sh`.
+- **Command not found on Windows:** Open a new PowerShell window if setup added AarForge to your user PATH. Otherwise, run the printed full path to `aarforge-install.cmd` or `aarforge-build.cmd`.
+- **Setup cannot build AarForge:** On Linux, install `make` and a C++20 compiler, then rerun `./setup.sh`. On Windows source checkouts, install MinGW-w64 and rerun `.\setup.ps1`; release ZIPs already include Windows binaries.
 - **Dependency or Python preflight fails:** Rerun `aarforge-install` in the workspace and review the reported package or environment error. Do not delete a `.venv.backup-*` directory until you no longer need the preserved environment.
-- **GPU preflight fails:** Confirm the NVIDIA driver is available to `nvidia-smi`, or (for AMD) that the ROCm device and compatible ROCm/PyTorch setup are available. AMD support is experimental and is not guaranteed.
-- **GGUF export fails:** Install `git`, `cmake`, `make`, and a C++ compiler, then run `aarforge-build` again.
+- **GPU preflight fails:** Confirm the NVIDIA driver is available to `nvidia-smi`, or (for AMD) that a compatible ROCm driver and PyTorch setup are available. AMD support is experimental and is not guaranteed.
+- **GGUF export fails:** On Linux, install `git`, `cmake`, `make`, and a C++ compiler. On Windows, install Git, CMake, Ninja, and Visual Studio C++ Build Tools, then run `aarforge-build` again.
 - **Ollama is unavailable:** Training and GGUF export can still finish. Install and start Ollama later, then use the generated `Modelfile` to create the model.
 
 ## Technology Stack

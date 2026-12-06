@@ -12,7 +12,7 @@ CPP_SOURCES := $(SOURCE_DIR)/main.cpp $(SOURCE_DIR)/core.cpp
 TEST_SOURCES := $(SOURCE_DIR)/tests.cpp $(SOURCE_DIR)/core.cpp
 WINDOWS_CXX ?= x86_64-w64-mingw32-g++
 
-.PHONY: all test python-test linux-x86 linux-x86-test windows-x86-64 install uninstall clean
+.PHONY: all test python-test linux-x86 linux-x86-test windows-x86-64 windows-x86-64-test install uninstall clean
 
 all: $(OUTPUT_DIR)/aarforge-install $(OUTPUT_DIR)/build $(OUTPUT_DIR)/python/worker.py $(OUTPUT_DIR)/assets/ascii-logo.ans
 
@@ -59,10 +59,17 @@ linux-x86-test:
 	"$(LINUX_X86_DIR)/tests/core-tests"
 
 windows-x86-64:
-	mkdir -p "$(WINDOWS_X86_64_DIR)"
-	$(WINDOWS_CXX) $(CPPFLAGS) $(CXXFLAGS) -DAARFORGE_VERSION='"$(VERSION)"' \
-		src/++/windows_compile_only.cpp $(SOURCE_DIR)/core.cpp \
-		-static -o "$(WINDOWS_X86_64_DIR)/aarforge-windows-x86-64.exe"
+	mkdir -p "$(WINDOWS_X86_64_DIR)/python" "$(WINDOWS_X86_64_DIR)/assets"
+	$(WINDOWS_CXX) $(CPPFLAGS) $(CXXFLAGS) -DAARFORGE_VERSION='"$(VERSION)"' -municode \
+		$(CPP_SOURCES) -static -o "$(WINDOWS_X86_64_DIR)/aarforge-install.exe"
+	cp "$(WINDOWS_X86_64_DIR)/aarforge-install.exe" "$(WINDOWS_X86_64_DIR)/build.exe"
+	cp src/python/worker.py "$(WINDOWS_X86_64_DIR)/python/worker.py"
+	cp assets/ascii-logo.ans "$(WINDOWS_X86_64_DIR)/assets/ascii-logo.ans"
+
+windows-x86-64-test:
+	mkdir -p "$(WINDOWS_X86_64_DIR)/tests"
+	$(WINDOWS_CXX) $(CPPFLAGS) $(CXXFLAGS) $(TEST_SOURCES) -static \
+		-o "$(WINDOWS_X86_64_DIR)/tests/core-tests.exe"
 
 install: all
 	install -d "$(PREFIX)/lib/aarforge/$(VERSION)" "$(PREFIX)/bin"

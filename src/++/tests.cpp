@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <chrono>
 
 int main() {
     using aarforge::parseDatasetSequence;
@@ -30,10 +31,10 @@ int main() {
     assert(settings.at("system_prompt") == "line\nquote: \"ok\"");
     assert(aarforge::jsonEscape("a\nb") == "a\\nb");
 
-    char temporaryDirectory[] = "/tmp/aarforge-tests-XXXXXX";
-    const char* createdDirectory = mkdtemp(temporaryDirectory);
-    assert(createdDirectory != nullptr);
-    const std::filesystem::path directory(createdDirectory);
+    const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+    const std::filesystem::path directory =
+        std::filesystem::temp_directory_path() / ("aarforge-tests-" + std::to_string(unique));
+    std::filesystem::create_directories(directory);
     const std::filesystem::path first = directory / "first";
     const std::filesystem::path same = directory / "same";
     const std::filesystem::path different = directory / "different";

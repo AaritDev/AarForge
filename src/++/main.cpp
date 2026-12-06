@@ -10,26 +10,48 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
-#include <fcntl.h>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <optional>
-#include <poll.h>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#include <process.h>
+#else
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vector>
+#endif
 
 namespace fs = std::filesystem;
 using aarforge::SelectorAction;
+
+#ifdef _WIN32
+int isatty(int descriptor) {
+    return _isatty(descriptor);
+}
+
+int getpid() {
+    return _getpid();
+}
+#else
+using NativeProcessId = pid_t;
+#endif
 
 #ifndef AARFORGE_VERSION
 #define AARFORGE_VERSION "1.0.0"
@@ -53,10 +75,129 @@ struct ProcessResult {
     std::string output;
 };
 
+std::string trim(std::string value);
+
+#ifdef _WIN32
+struct WindowsEnvironmentLess {
+    bool operator()(const std::wstring& left, const std::wstring& right) const {
+        return _wcsicmp(left.c_str(), right.c_str()) < 0;
+    }
+};
+
+std::wstring wide(const std::string& value) {
+    if (value.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                                         static_cast<int>(value.size()), nullptr, 0);
+    if (size == 0) throw std::runtime_error("Invalid UTF-8 passed to a Windows process.");
+    std::wstring result(static_cast<std::size_t>(size), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                            static_cast<int>(value.size()), result.data(), size) != size) {
+        throw std::runtime_error("Could not convert a process argument to UTF-16.");
+    }
+    return result;
+}
+
+std::string narrow(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                                         static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (size == 0) throw std::runtime_error("Could not convert a Windows path to UTF-8.");
+    std::string result(static_cast<std::size_t>(size), '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                            static_cast<int>(value.size()), result.data(), size, nullptr, nullptr) != size) {
+        throw std::runtime_error("Could not convert a Windows path to UTF-8.");
+    }
+    return result;
+}
+
+std::string pathText(const fs::path& path) {
+    return narrow(path.native());
+}
+
+fs::path pathFromText(const std::string& value) {
+    return fs::path(wide(value));
+}
+
+std::string windowsError(DWORD error) {
+    wchar_t* message = nullptr;
+    const DWORD size = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                                          FORMAT_MESSAGE_FROM_SYSTEM |
+                                          FORMAT_MESSAGE_IGNORE_INSERTS,
+                                      nullptr, error, 0,
+                                      reinterpret_cast<wchar_t*>(&message), 0, nullptr);
+    std::string result = size && message ? narrow(message) : "Windows error " + std::to_string(error);
+    if (message) LocalFree(message);
+    return trim(std::move(result));
+}
+
+std::wstring quoteWindowsArgument(const std::wstring& argument) {
+    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) return argument;
+    std::wstring result = L"\"";
+    std::size_t backslashes = 0;
+    for (const wchar_t character : argument) {
+        if (character == L'\\') {
+            ++backslashes;
+        } else if (character == L'"') {
+            result.append(backslashes * 2 + 1, L'\\');
+            result.push_back(L'"');
+            backslashes = 0;
+        } else {
+            result.append(backslashes, L'\\');
+            backslashes = 0;
+            result.push_back(character);
+        }
+    }
+    result.append(backslashes * 2, L'\\');
+    result.push_back(L'"');
+    return result;
+}
+
+std::vector<wchar_t> windowsEnvironmentBlock(
+    const std::map<std::string, std::string>& overrides) {
+    std::map<std::wstring, std::wstring, WindowsEnvironmentLess> values;
+    LPWCH environment = GetEnvironmentStringsW();
+    if (!environment) throw std::runtime_error("Could not read the Windows environment.");
+    for (const wchar_t* entry = environment; *entry; entry += std::wcslen(entry) + 1) {
+        const std::wstring item(entry);
+        const std::size_t separator = item.find(L'=', item.starts_with(L'=') ? 1 : 0);
+        if (separator == std::wstring::npos) continue;
+        values[item.substr(0, separator)] = item.substr(separator + 1);
+    }
+    FreeEnvironmentStringsW(environment);
+    values[L"PYTHONUNBUFFERED"] = L"1";
+    values[L"PYTHONUTF8"] = L"1";
+    for (const auto& [key, value] : overrides) {
+        values[wide(key)] = wide(value);
+    }
+    std::vector<wchar_t> block;
+    for (const auto& [key, value] : values) {
+        block.insert(block.end(), key.begin(), key.end());
+        block.push_back(L'=');
+        block.insert(block.end(), value.begin(), value.end());
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+    if (values.empty()) block.push_back(L'\0');
+    return block;
+}
+#else
+std::string pathText(const fs::path& path) {
+    return path.string();
+}
+
+fs::path pathFromText(const std::string& value) {
+    return fs::path(value);
+}
+#endif
+
 bool colorEnabled(int fileDescriptor) {
+#ifdef _WIN32
+    return std::getenv("NO_COLOR") == nullptr && isatty(fileDescriptor);
+#else
     const char* terminal = std::getenv("TERM");
     return std::getenv("NO_COLOR") == nullptr && isatty(fileDescriptor) &&
            terminal && *terminal && std::string(terminal) != "dumb";
+#endif
 }
 
 std::string paint(const std::string& text, const std::string& style, int fileDescriptor = STDOUT_FILENO) {
@@ -74,7 +215,7 @@ void showSplash(const fs::path& executable) {
     for (const auto& candidate : candidates) {
         if (!fs::is_regular_file(candidate)) continue;
         std::ifstream splash(candidate, std::ios::binary);
-        if (!splash) throw std::runtime_error("Cannot read splash image: " + candidate.string());
+        if (!splash) throw std::runtime_error("Cannot read splash image: " + pathText(candidate));
         std::cout << splash.rdbuf();
         if (!std::cout) throw std::runtime_error("Could not display splash image.");
         std::cout.flush();
@@ -97,11 +238,75 @@ std::string lower(std::string value) {
 }
 
 std::string expandHome(std::string value) {
-    if (value == "~" || value.rfind("~/", 0) == 0) {
+    if (value == "~" || value.rfind("~/", 0) == 0
+#ifdef _WIN32
+        || value.rfind("~\\", 0) == 0
+#endif
+    ) {
+#ifdef _WIN32
+        std::vector<wchar_t> home(32768);
+        const DWORD length = GetEnvironmentVariableW(L"USERPROFILE", home.data(),
+                                                      static_cast<DWORD>(home.size()));
+        if (length == 0 || length >= home.size()) return value;
+        fs::path expanded(std::wstring(home.data(), length));
+        if (value.size() > 1) {
+            std::size_t separator = 1;
+            if (value[1] == '/' || value[1] == '\\') separator = 2;
+            expanded /= pathFromText(value.substr(separator));
+        }
+        return pathText(expanded);
+#else
         const char* home = std::getenv("HOME");
         if (home) return std::string(home) + value.substr(1);
+#endif
     }
     return value;
+}
+
+bool readableFile(const fs::path& path) {
+    std::error_code error;
+    if (!fs::is_regular_file(path, error) || error) return false;
+    std::ifstream stream(path, std::ios::binary);
+    return static_cast<bool>(stream);
+}
+
+bool executableFile(const fs::path& path) {
+#ifdef _WIN32
+    std::error_code error;
+    return fs::is_regular_file(path, error) && !error;
+#else
+    return access(path.c_str(), X_OK) == 0;
+#endif
+}
+
+void setEnvironmentVariable(const std::string& name, const std::string& value) {
+#ifdef _WIN32
+    if (!SetEnvironmentVariableW(wide(name).c_str(), wide(value).c_str()))
+        throw std::runtime_error("Could not update the " + name + " environment variable: " +
+                                 windowsError(GetLastError()));
+#else
+    if (setenv(name.c_str(), value.c_str(), 1) != 0)
+        throw std::runtime_error("Could not update the " + name + " environment variable: " +
+                                 std::string(std::strerror(errno)));
+#endif
+}
+
+void prependPath(const fs::path& directory) {
+#ifdef _WIN32
+    const DWORD size = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    std::wstring current;
+    if (size > 0) {
+        std::vector<wchar_t> buffer(size);
+        const DWORD length = GetEnvironmentVariableW(L"PATH", buffer.data(), size);
+        if (length == 0 || length >= size)
+            throw std::runtime_error("Could not read the Windows PATH.");
+        current.assign(buffer.data(), length);
+    }
+    setEnvironmentVariable("PATH", pathText(directory) + ";" + narrow(current));
+#else
+    const char* current = std::getenv("PATH");
+    setEnvironmentVariable("PATH", pathText(directory) + ":" + (current ? current : ""));
+#endif
 }
 
 void section(const std::string& title) {
@@ -191,9 +396,14 @@ private:
 };
 
 void ensurePermissions(const fs::path& path, fs::perms permissions) {
+#ifdef _WIN32
+    static_cast<void>(path);
+    static_cast<void>(permissions);
+#else
     std::error_code error;
     fs::permissions(path, permissions, fs::perm_options::replace, error);
-    if (error) throw std::runtime_error("Cannot set permissions on " + path.string() + ": " + error.message());
+    if (error) throw std::runtime_error("Cannot set permissions on " + pathText(path) + ": " + error.message());
+#endif
 }
 
 std::vector<fs::path> sortedDirectories(const fs::path& root) {
@@ -205,7 +415,7 @@ std::vector<fs::path> sortedDirectories(const fs::path& root) {
         if (entry.is_directory(error) && !entry.is_symlink(error)) result.push_back(entry.path());
     }
     std::sort(result.begin(), result.end(), [](const fs::path& left, const fs::path& right) {
-        return left.filename().string() < right.filename().string();
+        return pathText(left.filename()) < pathText(right.filename());
     });
     return result;
 }
@@ -225,7 +435,11 @@ std::string timestampUtc() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t time = std::chrono::system_clock::to_time_t(now);
     std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &time);
+#else
     gmtime_r(&time, &utc);
+#endif
     std::ostringstream stream;
     stream << std::put_time(&utc, "%Y-%m-%dT%H:%M:%SZ");
     return stream.str();
@@ -238,13 +452,13 @@ public:
 
     void write(const std::string& stage, const std::string& severity, const std::string& message) {
         std::ofstream stream(path_, std::ios::app);
-        if (!stream) throw std::runtime_error("Cannot write event log: " + path_.string());
+        if (!stream) throw std::runtime_error("Cannot write event log: " + pathText(path_));
         stream << "{\"timestamp\":\"" << aarforge::jsonEscape(timestampUtc())
                << "\",\"run_code\":\"" << aarforge::jsonEscape(runCode_)
                << "\",\"stage\":\"" << aarforge::jsonEscape(stage)
                << "\",\"severity\":\"" << aarforge::jsonEscape(severity)
                << "\",\"message\":\"" << aarforge::jsonEscape(message) << "\"}\n";
-        if (!stream) throw std::runtime_error("Failed writing event log: " + path_.string());
+        if (!stream) throw std::runtime_error("Failed writing event log: " + pathText(path_));
     }
 
 private:
@@ -257,6 +471,51 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
                          EventLog* log = nullptr, const std::string& stage = {},
                          bool display = true) {
     if (arguments.empty()) throw std::runtime_error("Cannot start an empty command.");
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE readHandle = nullptr;
+    HANDLE writeHandle = nullptr;
+    if (!CreatePipe(&readHandle, &writeHandle, &security, 0))
+        throw std::runtime_error("Cannot create subprocess pipe: " + windowsError(GetLastError()));
+    if (!SetHandleInformation(readHandle, HANDLE_FLAG_INHERIT, 0)) {
+        const DWORD error = GetLastError();
+        CloseHandle(readHandle);
+        CloseHandle(writeHandle);
+        throw std::runtime_error("Cannot configure subprocess pipe: " + windowsError(error));
+    }
+
+    std::wstring commandLine;
+    for (const auto& argument : arguments) {
+        if (!commandLine.empty()) commandLine.push_back(L' ');
+        commandLine += quoteWindowsArgument(wide(argument));
+    }
+    std::vector<wchar_t> mutableCommandLine(commandLine.begin(), commandLine.end());
+    mutableCommandLine.push_back(L'\0');
+    auto environmentBlock = windowsEnvironmentBlock(environment);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = writeHandle;
+    startup.hStdError = writeHandle;
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, mutableCommandLine.data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                        environmentBlock.data(), nullptr, &startup, &process)) {
+        const DWORD error = GetLastError();
+        CloseHandle(readHandle);
+        CloseHandle(writeHandle);
+        throw std::runtime_error("Could not start " + arguments[0] + ": " + windowsError(error));
+    }
+    CloseHandle(writeHandle);
+    auto stopAndCloseProcess = [&]() {
+        TerminateProcess(process.hProcess, 1);
+        WaitForSingleObject(process.hProcess, INFINITE);
+        CloseHandle(readHandle);
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+    };
+#else
     int descriptors[2];
     if (pipe(descriptors) != 0) throw std::runtime_error("Cannot create subprocess pipe: " + std::string(std::strerror(errno)));
     const pid_t child = fork();
@@ -282,6 +541,7 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
         _exit(127);
     }
     close(descriptors[1]);
+#endif
     ProcessResult result;
     std::string pending;
     std::array<char, 4096> buffer{};
@@ -344,6 +604,84 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
         lastVisibleOutput = std::chrono::steady_clock::now();
     };
 
+    auto consumeOutput = [&](std::size_t count) {
+        pending.append(buffer.data(), count);
+        for (;;) {
+            const auto newline = pending.find('\n');
+            const auto carriageReturn = pending.find('\r');
+            if (newline == std::string::npos && carriageReturn == std::string::npos) break;
+            const bool carriageSeparated = carriageReturn != std::string::npos &&
+                (newline == std::string::npos || carriageReturn < newline);
+            const std::size_t separator = carriageSeparated ? carriageReturn : newline;
+            const std::string line = pending.substr(0, separator);
+            recordLine(line);
+            result.output += line;
+            result.output.push_back(carriageSeparated ? '\r' : '\n');
+            pending.erase(0, separator + 1);
+            if (carriageSeparated && !pending.empty() && pending.front() == '\n') {
+                result.output.push_back('\n');
+                pending.erase(0, 1);
+            }
+        }
+    };
+
+#ifdef _WIN32
+    for (;;) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(readHandle, nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE) break;
+            stopAndCloseProcess();
+            throw std::runtime_error("Error waiting for subprocess output: " + windowsError(error));
+        }
+        if (available > 0) {
+            DWORD count = 0;
+            const DWORD requested = static_cast<DWORD>(
+                std::min<std::size_t>(buffer.size(), available));
+            if (!ReadFile(readHandle, buffer.data(), requested, &count, nullptr)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_BROKEN_PIPE) break;
+                stopAndCloseProcess();
+                throw std::runtime_error("Error reading subprocess output: " + windowsError(error));
+            }
+            if (count == 0) break;
+            consumeOutput(count);
+            continue;
+        }
+        if (heartbeatEnabled) {
+            const auto elapsed = std::chrono::steady_clock::now() - lastVisibleOutput;
+            if (elapsed >= heartbeatInterval) {
+                emitHeartbeat();
+                continue;
+            }
+        }
+        const DWORD waitStatus = WaitForSingleObject(process.hProcess, 0);
+        if (waitStatus == WAIT_OBJECT_0) break;
+        if (waitStatus == WAIT_FAILED) {
+            const DWORD error = GetLastError();
+            stopAndCloseProcess();
+            throw std::runtime_error("Could not monitor subprocess: " + windowsError(error));
+        }
+        Sleep(50);
+    }
+    CloseHandle(readHandle);
+    if (!pending.empty()) {
+        result.output += pending;
+        recordLine(pending);
+    }
+    finishProgressLine();
+    DWORD exitCode = 1;
+    if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process.hProcess, &exitCode)) {
+        const DWORD error = GetLastError();
+        CloseHandle(process.hProcess);
+        CloseHandle(process.hThread);
+        throw std::runtime_error("Could not wait for subprocess: " + windowsError(error));
+    }
+    CloseHandle(process.hProcess);
+    CloseHandle(process.hThread);
+    result.status = static_cast<int>(exitCode);
+#else
     for (;;) {
         int timeout = -1;
         if (heartbeatEnabled) {
@@ -370,24 +708,7 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
             close(descriptors[0]);
             throw std::runtime_error("Error reading subprocess output: " + std::string(std::strerror(errno)));
         }
-        pending.append(buffer.data(), static_cast<std::size_t>(count));
-        for (;;) {
-            const auto newline = pending.find('\n');
-            const auto carriageReturn = pending.find('\r');
-            if (newline == std::string::npos && carriageReturn == std::string::npos) break;
-            const bool carriageSeparated = carriageReturn != std::string::npos &&
-                (newline == std::string::npos || carriageReturn < newline);
-            const std::size_t separator = carriageSeparated ? carriageReturn : newline;
-            const std::string line = pending.substr(0, separator);
-            recordLine(line);
-            result.output += line;
-            result.output.push_back(carriageSeparated ? '\r' : '\n');
-            pending.erase(0, separator + 1);
-            if (carriageSeparated && !pending.empty() && pending.front() == '\n') {
-                result.output.push_back('\n');
-                pending.erase(0, 1);
-            }
-        }
+        consumeOutput(static_cast<std::size_t>(count));
     }
     close(descriptors[0]);
     if (!pending.empty()) {
@@ -400,18 +721,50 @@ ProcessResult runProgram(const std::vector<std::string>& arguments,
         if (errno != EINTR) throw std::runtime_error("Could not wait for subprocess.");
     }
     result.status = WIFEXITED(waitStatus) ? WEXITSTATUS(waitStatus) : 128 + WTERMSIG(waitStatus);
+#endif
     return result;
 }
 
 std::optional<fs::path> findExecutable(const std::string& name) {
+#ifdef _WIN32
+    const DWORD pathSize = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    if (pathSize == 0) return std::nullopt;
+    std::wstring pathValue(pathSize, L'\0');
+    const DWORD pathLength = GetEnvironmentVariableW(L"PATH", pathValue.data(), pathSize);
+    if (pathLength == 0 || pathLength >= pathSize) return std::nullopt;
+    pathValue.resize(pathLength);
+    std::wstringstream paths(pathValue);
+    std::wstring part;
+#else
     const char* pathValue = std::getenv("PATH");
     if (!pathValue) return std::nullopt;
     std::stringstream paths(pathValue);
     std::string part;
+#endif
+#ifdef _WIN32
+    const bool hasExtension = pathFromText(name).has_extension();
+    const std::array<std::string, 4> extensions{".exe", ".cmd", ".bat", ".com"};
+    while (std::getline(paths, part, L';')) {
+        const fs::path directory = part.empty() ? fs::path(".") : fs::path(part);
+        std::vector<fs::path> candidates{directory / pathFromText(name)};
+        if (!hasExtension) {
+            for (const auto& extension : extensions) {
+                candidates.push_back(directory / pathFromText(name + extension));
+            }
+        }
+        for (const auto& candidate : candidates) {
+            std::error_code error;
+            if (fs::is_regular_file(candidate, error) && !error) {
+                return fs::absolute(candidate);
+            }
+        }
+    }
+#else
     while (std::getline(paths, part, ':')) {
         const fs::path candidate = fs::path(part.empty() ? "." : part) / name;
         if (access(candidate.c_str(), X_OK) == 0) return fs::absolute(candidate);
     }
+#endif
     return std::nullopt;
 }
 
@@ -422,7 +775,7 @@ ProcessResult captured(const std::vector<std::string>& args) {
 std::map<std::string, std::string> loadSettings(const fs::path& path) {
     if (!fs::exists(path)) return {};
     std::ifstream stream(path);
-    if (!stream) throw std::runtime_error("Cannot read settings: " + path.string());
+    if (!stream) throw std::runtime_error("Cannot read settings: " + pathText(path));
     std::ostringstream contents;
     contents << stream.rdbuf();
     return aarforge::parseSettingsJson(contents.str());
@@ -435,10 +788,11 @@ std::string setting(const std::map<std::string, std::string>& values,
 }
 
 void writeSettings(const fs::path& path, const std::map<std::string, std::string>& values) {
-    const fs::path temporary = path.string() + ".tmp";
+    fs::path temporary = path;
+    temporary += ".tmp";
     {
         std::ofstream stream(temporary, std::ios::trunc);
-        if (!stream) throw std::runtime_error("Cannot write settings: " + temporary.string());
+        if (!stream) throw std::runtime_error("Cannot write settings: " + pathText(temporary));
         stream << "{\n";
         std::size_t index = 0;
         for (const auto& [key, value] : values) {
@@ -448,9 +802,16 @@ void writeSettings(const fs::path& path, const std::map<std::string, std::string
             stream << '\n';
         }
         stream << "}\n";
-        if (!stream) throw std::runtime_error("Failed writing settings: " + temporary.string());
+        if (!stream) throw std::runtime_error("Failed writing settings: " + pathText(temporary));
     }
+#ifdef _WIN32
+    if (!MoveFileExW(temporary.c_str(), path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        throw std::runtime_error("Cannot atomically replace settings: " + windowsError(GetLastError()));
+    }
+#else
     fs::rename(temporary, path);
+#endif
     ensurePermissions(path, fs::perms::owner_read | fs::perms::owner_write);
 }
 
@@ -530,7 +891,7 @@ fs::path chooseWorkspaceDirectory() {
         display.beginFrame();
         section("Choose workspace");
         std::cout << paint("Enter a folder number to open it. Choose 0 to use this folder.", kPaleSlate) << '\n';
-        std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
+        std::cout << paint("Current folder: ", kYaleBlue) << paint(pathText(current), kPaleSlate) << '\n'
                   << ' ' << paint("0)", kSeagrass) << ' ' << paint("Use this directory", kPaleSlate) << '\n'
                   << ' ' << paint("u)", kSeagrass) << ' ' << paint("Go to parent directory", kPaleSlate) << '\n'
                   << ' ' << paint("n)", kSeagrass) << ' ' << paint("Create a new folder here", kPaleSlate) << '\n'
@@ -541,7 +902,7 @@ fs::path chooseWorkspaceDirectory() {
         }), directories.end());
         for (std::size_t index = 0; index < directories.size(); ++index) {
             std::cout << paint("  " + std::to_string(index + 1) + ")", kSeagrass)
-                      << ' ' << paint(directories[index].filename().string() + "/", kPaleSlate) << '\n';
+                      << ' ' << paint(pathText(directories[index].filename()) + "/", kPaleSlate) << '\n';
         }
         if (!status.empty()) {
             info(status);
@@ -552,13 +913,13 @@ fs::path chooseWorkspaceDirectory() {
             if (input.size() == 1 && (input == "n" || input == "N")) {
                 const std::string name = readLine("? New folder name: ");
                 if (name.empty()) { status = "Folder name cannot be empty."; continue; }
-                current /= name;
+                current /= pathFromText(name);
                 fs::create_directories(current);
                 display.finish();
                 return fs::canonical(current);
             }
             if (input.size() == 1 && (input == "m" || input == "M")) {
-                const auto path = expandHome(readLine("? Workspace path: "));
+                const fs::path path = pathFromText(expandHome(readLine("? Workspace path: ")));
                 if (path.empty()) { status = "No path entered."; continue; }
                 fs::create_directories(path);
                 display.finish();
@@ -597,7 +958,7 @@ fs::path chooseDataset() {
         display.beginFrame();
         section("Browse datasets");
         std::cout << paint("Folders open when selected; JSONL files are selected for training.", kPaleSlate) << '\n';
-        std::cout << paint("Current folder: ", kYaleBlue) << paint(current.string(), kPaleSlate) << '\n'
+        std::cout << paint("Current folder: ", kYaleBlue) << paint(pathText(current), kPaleSlate) << '\n'
                   << ' ' << paint("0)", kSeagrass) << ' '
                   << paint("Enter a dataset path manually", kPaleSlate) << '\n'
                   << ' ' << paint("u)", kSeagrass) << ' ' << paint("Go to parent directory", kPaleSlate) << '\n';
@@ -607,15 +968,15 @@ fs::path chooseDataset() {
             std::error_code error;
             if (!entry.is_regular_file(error)) continue;
             auto extension = lower(entry.path().extension().string());
-            if (extension == ".jsonl" && access(entry.path().c_str(), R_OK) == 0) files.push_back(entry.path());
+            if (extension == ".jsonl" && readableFile(entry.path())) files.push_back(entry.path());
         }
         std::sort(files.begin(), files.end());
         for (std::size_t index = 0; index < directories.size(); ++index)
             std::cout << ' ' << paint(std::to_string(index + 1) + ")", kSeagrass)
-                      << ' ' << paint("[folder] " + directories[index].filename().string() + "/", kPaleSlate) << '\n';
+                      << ' ' << paint("[folder] " + pathText(directories[index].filename()) + "/", kPaleSlate) << '\n';
         for (std::size_t index = 0; index < files.size(); ++index)
             std::cout << ' ' << paint(std::to_string(directories.size() + index + 1) + ")", kSeagrass)
-                      << ' ' << paint("[dataset] " + files[index].filename().string(), kPaleSlate) << '\n';
+                      << ' ' << paint("[dataset] " + pathText(files[index].filename()), kPaleSlate) << '\n';
         if (!status.empty()) {
             info(status);
             status.clear();
@@ -664,9 +1025,9 @@ fs::path chooseDataset() {
                 pending.clear();
                 continue;
             }
-            const fs::path path = expandHome(readLine("? Dataset path: "));
+            const fs::path path = pathFromText(expandHome(readLine("? Dataset path: ")));
             if (!fs::is_regular_file(path) || lower(path.extension().string()) != ".jsonl" ||
-                access(path.c_str(), R_OK) != 0) {
+                !readableFile(path)) {
                 status = "Path must be a readable .jsonl file.";
             } else {
                 display.finish();
@@ -723,7 +1084,7 @@ std::string formatRunCode() {
 
 void writeReport(const fs::path& path, const std::map<std::string, std::string>& values) {
     std::ofstream stream(path);
-    if (!stream) throw std::runtime_error("Cannot write run report: " + path.string());
+    if (!stream) throw std::runtime_error("Cannot write run report: " + pathText(path));
     stream << "{\n";
     std::size_t count = 0;
     for (const auto& [key, value] : values) {
@@ -735,7 +1096,7 @@ void writeReport(const fs::path& path, const std::map<std::string, std::string>&
 }
 
 bool ollamaHas(const fs::path& ollama, const std::string& model) {
-    return captured({ollama.string(), "show", model}).status == 0;
+    return captured({pathText(ollama), "show", model}).status == 0;
 }
 
 std::string deployOllama(const fs::path& runDir, const fs::path& eventPath,
@@ -756,7 +1117,7 @@ std::string deployOllama(const fs::path& runDir, const fs::path& eventPath,
 
     EventLog log(eventPath, runCode);
     log.write("ollama-deploy", "INFO", "Creating staging model.");
-    auto result = runProgram({ollama.string(), "create", staging, "-f", (runDir / "Modelfile").string()},
+    auto result = runProgram({pathText(ollama), "create", staging, "-f", pathText(runDir / "Modelfile")},
                              {}, &log, "ollama-deploy");
     if (result.status != 0 || !ollamaHas(ollama, staging)) {
         throw std::runtime_error("Ollama did not create and verify the staging model. Artifacts are preserved.");
@@ -767,49 +1128,71 @@ std::string deployOllama(const fs::path& runDir, const fs::path& eventPath,
     }
     bool oldModelBackedUp = false;
     if (replacing) {
-        result = runProgram({ollama.string(), "cp", botName, backup}, {}, &log, "ollama-backup");
+        result = runProgram({pathText(ollama), "cp", botName, backup}, {}, &log, "ollama-backup");
         if (result.status != 0 || !ollamaHas(ollama, backup))
             throw std::runtime_error("Could not verify an Ollama backup; existing model was left untouched.");
         oldModelBackedUp = true;
-        result = runProgram({ollama.string(), "rm", botName}, {}, &log, "ollama-remove");
+        result = runProgram({pathText(ollama), "rm", botName}, {}, &log, "ollama-remove");
         if (result.status != 0) throw std::runtime_error("Could not safely remove the previous Ollama model.");
     }
-    result = runProgram({ollama.string(), "cp", staging, botName}, {}, &log, "ollama-promote");
+    result = runProgram({pathText(ollama), "cp", staging, botName}, {}, &log, "ollama-promote");
     if (result.status != 0 || !ollamaHas(ollama, botName)) {
         if (oldModelBackedUp) {
-            runProgram({ollama.string(), "cp", backup, botName}, {}, &log, "ollama-restore");
+            runProgram({pathText(ollama), "cp", backup, botName}, {}, &log, "ollama-restore");
             warn("Promotion failed; a previous model backup remains as '" + backup + "'.");
         }
         throw std::runtime_error("Could not verify final Ollama model promotion.");
     }
-    if (oldModelBackedUp) runProgram({ollama.string(), "rm", backup}, {}, &log, "ollama-remove-backup");
-    runProgram({ollama.string(), "rm", staging}, {}, &log, "ollama-cleanup");
+    if (oldModelBackedUp) runProgram({pathText(ollama), "rm", backup}, {}, &log, "ollama-remove-backup");
+    runProgram({pathText(ollama), "rm", staging}, {}, &log, "ollama-cleanup");
     success("Ollama model deployed: ollama run " + botName);
     return "Ollama deployment successful";
+}
+
+bool hasAmdDevice() {
+#ifdef _WIN32
+    const auto powershell = findExecutable("powershell.exe");
+    if (!powershell) return false;
+    const auto result = captured({
+        pathText(*powershell), "-NoProfile", "-NonInteractive", "-Command",
+        "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"
+    });
+    const std::string devices = lower(result.output);
+    return result.status == 0 &&
+           (devices.find("amd") != std::string::npos ||
+            devices.find("radeon") != std::string::npos);
+#else
+    return fs::exists("/dev/kfd");
+#endif
 }
 
 int build(const fs::path& workspace) {
     const fs::path appDir = workspace / "AarForge";
     const fs::path settingsPath = appDir / "settings.json";
     const fs::path worker = appDir / "worker.py";
-    const fs::path python = workspace / ".venv" / "bin" / "python";
+    const fs::path python =
+#ifdef _WIN32
+        workspace / ".venv" / "Scripts" / "python.exe";
+#else
+        workspace / ".venv" / "bin" / "python";
+#endif
     section("Build | Workspace check");
-    info("Workspace: " + workspace.string());
-    if (!fs::is_regular_file(worker) || !fs::is_regular_file(python)) {
+    info("Workspace: " + pathText(workspace));
+    if (!fs::is_regular_file(worker) || !executableFile(python)) {
         throw std::runtime_error("AarForge is not installed in this workspace. Run aarforge-install here, then try again.");
     }
     const auto nvidia = findExecutable("nvidia-smi");
-    const bool amdDevice = fs::exists("/dev/kfd");
+    const bool amdDevice = hasAmdDevice();
     const auto nvidiaProbe = nvidia ?
-        captured({nvidia->string(), "--query-gpu=name", "--format=csv,noheader"}) : ProcessResult{};
+        captured({pathText(*nvidia), "--query-gpu=name", "--format=csv,noheader"}) : ProcessResult{};
     const bool nvidiaDevice = nvidiaProbe.status == 0 && !trim(nvidiaProbe.output).empty();
     if (!nvidiaDevice && !amdDevice) {
-        throw std::runtime_error("No NVIDIA or AMD compute device detected. NVIDIA is fully supported; AMD requires a compatible ROCm setup.");
+        throw std::runtime_error("No NVIDIA or AMD compute device detected. Use a compatible GPU and driver.");
     }
     const auto runtime = loadSettings(appDir / "runtime.json");
     const std::string accelerator = setting(runtime, "accelerator", nvidiaDevice ? "nvidia" : "amd");
     if (accelerator == "amd") {
-        info("AMD GPU device node detected; verifying ROCm through PyTorch.");
+        info("AMD GPU detected; verifying ROCm through PyTorch.");
     } else if (nvidiaDevice) {
         info("NVIDIA GPU: " + trim(nvidiaProbe.output));
     } else {
@@ -836,19 +1219,21 @@ int build(const fs::path& workspace) {
     notice("Press Enter to keep any value shown in [brackets]. You can review everything before training starts.");
     while (true) {
         section("Step 2 of 5 | Dataset");
-        if (!datasetValue.empty() && fs::is_regular_file(datasetValue) &&
-            lower(fs::path(datasetValue).extension().string()) == ".jsonl" &&
+        if (!datasetValue.empty() && readableFile(pathFromText(datasetValue)) &&
+            lower(pathFromText(datasetValue).extension().string()) == ".jsonl" &&
             confirm("Reuse the previous dataset (" + datasetValue + ")?", true)) {
-            dataset = fs::canonical(datasetValue);
+            dataset = fs::canonical(pathFromText(datasetValue));
         } else {
             dataset = chooseDataset();
         }
         section("Step 3 of 5 | Base model");
         info("Use a Hugging Face model ID such as org/model, or a local model folder.");
         baseModel = expandHome(promptValue("Hugging Face model ID or local model directory", baseModel));
-        if (baseModel.empty() || (baseModel.find('/') == std::string::npos && !fs::is_directory(baseModel)))
+        if (baseModel.empty() ||
+            (baseModel.find('/') == std::string::npos && baseModel.find('\\') == std::string::npos &&
+             !fs::is_directory(pathFromText(baseModel))))
             throw std::runtime_error("Base model must be a Hugging Face org/model ID or existing local directory.");
-        if (fs::is_directory(baseModel)) baseModel = fs::canonical(baseModel).string();
+        if (fs::is_directory(pathFromText(baseModel))) baseModel = pathText(fs::canonical(pathFromText(baseModel)));
         section("Step 4 of 5 | Training");
         info("Epochs are dataset passes. Set steps to 0 to train by epochs instead.");
         epochs = askInteger("Number of epochs (1-999999)", epochs, 1, 999999);
@@ -864,12 +1249,12 @@ int build(const fs::path& workspace) {
         section("Review");
         std::cout << paint("  Model:     ", kYaleBlue) << paint(botName, kPaleSlate) << '\n'
                   << paint("  Base:      ", kYaleBlue) << paint(baseModel, kPaleSlate) << '\n'
-                  << paint("  Dataset:   ", kYaleBlue) << paint(dataset.string(), kPaleSlate) << '\n'
+                  << paint("  Dataset:   ", kYaleBlue) << paint(pathText(dataset), kPaleSlate) << '\n'
                   << paint("  Training:  ", kYaleBlue)
                   << paint(steps == "0" ? epochs + " epoch(s)" : steps + " step(s)", kPaleSlate) << '\n'
                   << paint("  Context:   ", kYaleBlue) << paint(sequence + " tokens", kPaleSlate) << '\n'
                   << paint("  Save to:   ", kYaleBlue)
-                  << paint((appDir / "Runs" / botName).string(), kPaleSlate) << '\n';
+                  << paint(pathText(modelRuns), kPaleSlate) << '\n';
         if (confirm("Start this training run?", true)) break;
 
         section("Review changes");
@@ -881,7 +1266,7 @@ int build(const fs::path& workspace) {
             const std::string next = lower(readLine("? Choose 1 or 2 [2]: "));
             if (next.empty() || next == "2" || next == "q") return 0;
             if (next == "1" || next == "r") {
-                datasetValue = dataset.string();
+                datasetValue = pathText(dataset);
                 break;
             }
             info("Enter 1 to change settings or 2 to quit.");
@@ -913,14 +1298,14 @@ int build(const fs::path& workspace) {
     std::error_code snapshotError;
     if (!fs::copy_file(selectedDataset, datasetSnapshot, fs::copy_options::none, snapshotError)) {
         const std::string detail = snapshotError ? snapshotError.message() : "destination already exists";
-        throw std::runtime_error("Could not snapshot dataset from " + selectedDataset.string() +
-                                 " to " + datasetSnapshot.string() + ": " + detail);
+        throw std::runtime_error("Could not snapshot dataset from " + pathText(selectedDataset) +
+                                 " to " + pathText(datasetSnapshot) + ": " + detail);
     }
     ensurePermissions(datasetSnapshot, fs::perms::owner_read | fs::perms::owner_write);
     dataset = datasetSnapshot;
-    settings["dataset_path"] = dataset.string();
+    settings["dataset_path"] = pathText(dataset);
     writeSettings(settingsPath, settings);
-    info("Dataset snapshot saved to " + dataset.string());
+    info("Dataset snapshot saved to " + pathText(dataset));
 
     const fs::path eventPath = logDir / "events.jsonl";
     EventLog eventLog(eventPath, runCode);
@@ -933,10 +1318,10 @@ int build(const fs::path& workspace) {
         {"AARFORGE_BOT_NAME", botName},
         {"AARFORGE_RUN_CODE", runCode},
         {"AARFORGE_BASE_MODEL", baseModel},
-        {"AARFORGE_DATASET", dataset.string()},
-        {"AARFORGE_RUN_DIR", runDir.string()},
-        {"AARFORGE_ADAPTER_DIR", (runDir / "adapter").string()},
-        {"AARFORGE_GGUF_DIR", (runDir / "gguf").string()},
+        {"AARFORGE_DATASET", pathText(dataset)},
+        {"AARFORGE_RUN_DIR", pathText(runDir)},
+        {"AARFORGE_ADAPTER_DIR", pathText(runDir / "adapter")},
+        {"AARFORGE_GGUF_DIR", pathText(runDir / "gguf")},
         {"AARFORGE_NUM_EPOCHS", epochs},
         {"AARFORGE_MAX_STEPS", steps},
         {"AARFORGE_MAX_SEQ_LENGTH", sequence},
@@ -946,10 +1331,10 @@ int build(const fs::path& workspace) {
     if (accelerator == "amd") environment["HF_HUB_DISABLE_XET"] = "1";
     auto workerRun = [&](const std::string& stage) {
         eventLog.write(stage, "INFO", "Starting " + stage);
-        const ProcessResult result = runProgram({python.string(), worker.string(), stage}, environment, &eventLog, stage);
+        const ProcessResult result = runProgram({pathText(python), pathText(worker), stage}, environment, &eventLog, stage);
         if (result.status != 0) {
             eventLog.write(stage, "ERROR", "Stage failed with exit code " + std::to_string(result.status));
-            throw std::runtime_error(stage + " failed. Review " + eventPath.string());
+            throw std::runtime_error(stage + " failed. Review " + pathText(eventPath));
         }
     };
 
@@ -960,11 +1345,11 @@ int build(const fs::path& workspace) {
         if (entry != runDir && numericName(entry.filename().string())) fs::remove_all(entry);
     }
     section("Stage 1/2 | Fine-tuning");
-    notice("Training metrics will be shown live; full logs are saved to " + eventPath.string());
+    notice("Training metrics will be shown live; full logs are saved to " + pathText(eventPath));
     notice("Preparing the model and tokenizer can take several minutes. Progress will update in place below.");
     workerRun("train");
     section("Stage 2/2 | GGUF export");
-    notice("Export progress will be shown live; full logs are saved to " + eventPath.string());
+    notice("Export progress will be shown live; full logs are saved to " + pathText(eventPath));
     workerRun("export");
     std::ifstream manifestStream(runDir / "gguf" / "export_manifest.json");
     std::ostringstream manifestContents;
@@ -983,19 +1368,20 @@ int build(const fs::path& workspace) {
     const fs::path report = logDir / "report.json";
     writeReport(report, {
         {"run_code", runCode}, {"model_name", botName}, {"status", deployment},
-        {"run_directory", runDir.string()}, {"base_model", baseModel},
-        {"dataset", dataset.string()}, {"dataset_source", selectedDataset.string()},
-        {"event_log", eventPath.string()},
-        {"adapter_directory", (runDir / "adapter").string()},
-        {"gguf_directory", (runDir / "gguf").string()},
+        {"run_directory", pathText(runDir)}, {"base_model", baseModel},
+        {"dataset", pathText(dataset)}, {"dataset_source", pathText(selectedDataset)},
+        {"event_log", pathText(eventPath)},
+        {"adapter_directory", pathText(runDir / "adapter")},
+        {"gguf_directory", pathText(runDir / "gguf")},
     });
     retainRecentLogs(modelLogs, logDir, 30);
     success("Run " + runCode + " completed.");
-    std::cout << paint("Run artifacts: ", kYaleBlue) << paint(runDir.string(), kPaleSlate) << '\n'
-              << paint("Run log: ", kYaleBlue) << paint(eventPath.string(), kPaleSlate) << '\n';
+    std::cout << paint("Run artifacts: ", kYaleBlue) << paint(pathText(runDir), kPaleSlate) << '\n'
+              << paint("Run log: ", kYaleBlue) << paint(pathText(eventPath), kPaleSlate) << '\n';
     return 0;
 }
 
+#ifndef _WIN32
 std::string detectedRocmVersion() {
     std::ifstream stream("/opt/rocm/.info/version");
     std::string value;
@@ -1022,44 +1408,101 @@ std::string rocmWheelTag(const std::string& version) {
     if (major >= 7) return "rocm7.2";
     return {};
 }
+#endif
 
 void installUv() {
     if (findExecutable("uv")) return;
+#ifdef _WIN32
+    const auto curl = findExecutable("curl.exe");
+    const auto powershell = findExecutable("powershell.exe");
+    if (!curl || !powershell)
+        throw std::runtime_error("curl.exe and Windows PowerShell are required to install Astral UV.");
+    const fs::path destination = fs::temp_directory_path() /
+        ("aarforge-uv-install-" + std::to_string(getpid()) + ".ps1");
+    info("Installing Astral UV using its official PowerShell installer...");
+    auto result = runProgram({pathText(*curl), "-fsSL", "https://astral.sh/uv/install.ps1",
+                              "-o", pathText(destination)});
+    if (result.status != 0) throw std::runtime_error("Could not download the UV installer.");
+    result = runProgram({pathText(*powershell), "-NoProfile", "-ExecutionPolicy", "Bypass",
+                         "-File", pathText(destination)});
+    std::error_code removeError;
+    fs::remove(destination, removeError);
+    if (result.status != 0) throw std::runtime_error("UV installation failed.");
+    std::vector<wchar_t> profile(32768);
+    const DWORD profileLength = GetEnvironmentVariableW(L"USERPROFILE", profile.data(),
+                                                         static_cast<DWORD>(profile.size()));
+    if (profileLength == 0 || profileLength >= profile.size())
+        throw std::runtime_error("USERPROFILE is not set.");
+    prependPath(fs::path(std::wstring(profile.data(), profileLength)) / ".local" / "bin");
+#else
     const char* home = std::getenv("HOME");
     const fs::path destination = fs::temp_directory_path() / ("aarforge-uv-install-" + std::to_string(getpid()) + ".sh");
     info("Installing Astral UV using its official installer...");
-    auto result = runProgram({"curl", "-fsSL", "https://astral.sh/uv/install.sh", "-o", destination.string()});
+    auto result = runProgram({"curl", "-fsSL", "https://astral.sh/uv/install.sh", "-o", pathText(destination)});
     if (result.status != 0) throw std::runtime_error("Could not download the UV installer.");
-    result = runProgram({"sh", destination.string()});
+    result = runProgram({"sh", pathText(destination)});
     fs::remove(destination);
     if (result.status != 0) throw std::runtime_error("UV installation failed.");
-    const std::string path = std::string(home ? home : "") + "/.local/bin";
-    const char* oldPath = std::getenv("PATH");
-    setenv("PATH", (path + ":" + (oldPath ? oldPath : "")).c_str(), 1);
+    prependPath(fs::path(std::string(home ? home : "")) / ".local" / "bin");
+#endif
     if (!findExecutable("uv")) throw std::runtime_error("UV installed, but could not be found in PATH.");
 }
 
 void installOllamaIfRequested() {
     if (findExecutable("ollama")) return;
     if (!confirm("Ollama is not installed. Install it now? (training/export can run without it)", false)) return;
+#ifdef _WIN32
+    const auto winget = findExecutable("winget.exe");
+    if (!winget) {
+        warn("Windows Package Manager (winget) is unavailable. Install Ollama separately if you want to deploy models.");
+        return;
+    }
+    const auto result = runProgram({pathText(*winget), "install", "--id", "Ollama.Ollama", "--exact",
+                                    "--accept-package-agreements", "--accept-source-agreements"});
+    if (result.status != 0) {
+        warn("Ollama installation failed; AarForge can still train and export models.");
+        return;
+    }
+    if (!findExecutable("ollama")) {
+        std::vector<wchar_t> localAppData(32768);
+        const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData.data(),
+                                                      static_cast<DWORD>(localAppData.size()));
+        if (length > 0 && length < localAppData.size()) {
+            const fs::path ollamaDirectory =
+                fs::path(std::wstring(localAppData.data(), length)) / "Programs" / "Ollama";
+            if (fs::is_regular_file(ollamaDirectory / "ollama.exe")) prependPath(ollamaDirectory);
+        }
+    }
+    if (!findExecutable("ollama"))
+        warn("Ollama was installed, but could not be found in PATH. Restart AarForge to use it.");
+#else
     const fs::path installer = fs::temp_directory_path() / ("aarforge-ollama-install-" + std::to_string(getpid()) + ".sh");
-    auto result = runProgram({"curl", "-fsSL", "https://ollama.com/install.sh", "-o", installer.string()});
+    auto result = runProgram({"curl", "-fsSL", "https://ollama.com/install.sh", "-o", pathText(installer)});
     if (result.status != 0) throw std::runtime_error("Could not download the Ollama installer.");
-    result = runProgram({"sh", installer.string()});
+    result = runProgram({"sh", pathText(installer)});
     fs::remove(installer);
     if (result.status != 0) warn("Ollama installation failed; AarForge can still train and export models.");
+#endif
 }
 
 void warnMissingExportTools() {
     std::vector<std::string> missing;
+#ifdef _WIN32
+    for (const char* tool : {"git.exe", "cmake.exe", "ninja.exe"}) {
+#else
     for (const char* tool : {"git", "cmake", "make", "c++"}) {
+#endif
         if (!findExecutable(tool)) missing.emplace_back(tool);
     }
     if (!missing.empty()) {
         std::ostringstream message;
         message << "Missing GGUF export build tools:";
         for (const auto& tool : missing) message << ' ' << tool;
+#ifdef _WIN32
+        message << ". Install Git, CMake, Ninja, and Visual Studio C++ Build Tools; GGUF export may fail.";
+#else
         message << ". Install them with your distribution package manager; GGUF export may fail.";
+#endif
         warn(message.str());
     }
 }
@@ -1069,30 +1512,50 @@ void setupEnvironment(const fs::path& workspace, const std::string& accelerator)
     const auto uv = findExecutable("uv");
     if (!uv) throw std::runtime_error("UV executable is missing.");
     const fs::path venvDir = workspace / ".venv";
+    const std::string pythonVersion =
+#ifdef _WIN32
+        "3.12";
+    const fs::path venvPython = venvDir / "Scripts" / "python.exe";
+#else
+        "3.13";
     const fs::path venvPython = venvDir / "bin" / "python";
-    auto result = runProgram({uv->string(), "python", "install", "3.13"});
-    if (result.status != 0) throw std::runtime_error("Could not install managed Python 3.13.");
+#endif
+    auto result = runProgram({pathText(*uv), "python", "install", pythonVersion});
+    if (result.status != 0) throw std::runtime_error("Could not install managed Python " + pythonVersion + ".");
 
     if (fs::exists(venvDir) && !fs::exists(venvPython)) {
-        throw std::runtime_error("Existing .venv is incomplete (missing .venv/bin/python). Rename or remove it, then rerun AarForge setup.");
+        throw std::runtime_error("Existing .venv is incomplete (missing " + pathText(venvPython) +
+                                 "). Rename or remove it, then rerun AarForge setup.");
     }
     if (fs::exists(venvPython)) {
-        if (!fs::is_regular_file(venvPython) || access(venvPython.c_str(), X_OK) != 0)
-            throw std::runtime_error("Existing .venv/bin/python is not an executable file.");
-        const ProcessResult pythonVersion = captured({
-            venvPython.string(), "-c",
+        if (!executableFile(venvPython))
+            throw std::runtime_error("Existing workspace Python is not an executable file: " + pathText(venvPython));
+        const ProcessResult pythonVersionResult = captured({
+            pathText(venvPython), "-c",
             "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"
         });
         std::smatch versionMatch;
-        if (pythonVersion.status != 0 ||
-            !std::regex_search(pythonVersion.output, versionMatch, std::regex(R"(^([0-9]+)\.([0-9]+))"))) {
+        if (pythonVersionResult.status != 0 ||
+            !std::regex_search(pythonVersionResult.output, versionMatch, std::regex(R"(^([0-9]+)\.([0-9]+))"))) {
             throw std::runtime_error("Could not determine the Python version in the existing .venv.");
         }
         const int major = std::stoi(versionMatch[1].str());
         const int minor = std::stoi(versionMatch[2].str());
-        if (major != 3 || minor < 10 || minor >= 14) {
-            warn("Existing .venv uses unsupported Python " + versionMatch[0].str() + "; AarForge supports Python 3.10–3.13.");
-            if (!confirm("Back up the existing environment and create a Python 3.13 environment?", false))
+        const bool supportedPython =
+#ifdef _WIN32
+            major == 3 && minor == 12;
+#else
+            major == 3 && minor >= 10 && minor < 14;
+#endif
+        if (!supportedPython) {
+#ifdef _WIN32
+            warn("Existing .venv uses unsupported Python " + versionMatch[0].str() +
+                 "; AarForge's Windows setup requires Python 3.12.");
+#else
+            warn("Existing .venv uses unsupported Python " + versionMatch[0].str() +
+                 "; AarForge supports Python 3.10–3.13.");
+#endif
+            if (!confirm("Back up the existing environment and create a Python " + pythonVersion + " environment?", false))
                 throw std::runtime_error("Setup cancelled; the existing virtual environment was preserved.");
             const std::string backupStem = ".venv.backup-" + std::to_string(std::time(nullptr)) +
                                            "-" + std::to_string(getpid());
@@ -1102,33 +1565,51 @@ void setupEnvironment(const fs::path& workspace, const std::string& accelerator)
             std::error_code renameError;
             fs::rename(venvDir, backup, renameError);
             if (renameError) throw std::runtime_error("Could not preserve the old environment at " +
-                                                      backup.string() + ": " + renameError.message());
-            info("Preserved the previous environment at " + backup.string());
+                                                      pathText(backup) + ": " + renameError.message());
+            info("Preserved the previous environment at " + pathText(backup));
         } else {
             info("Reusing existing Python " + versionMatch[0].str() + " environment.");
         }
     }
     if (!fs::exists(venvPython)) {
-        result = runProgram({uv->string(), "venv", "--python", "3.13", (workspace / ".venv").string()});
+        result = runProgram({pathText(*uv), "venv", "--python", pythonVersion, pathText(venvDir)});
         if (result.status != 0) throw std::runtime_error("Could not create the AarForge Python environment.");
     }
-    if (!fs::is_regular_file(venvPython) || access(venvPython.c_str(), X_OK) != 0)
-        throw std::runtime_error("Workspace Python environment is incomplete or its Python executable is not runnable.");
-    const std::string python = venvPython.string();
+    if (!executableFile(venvPython))
+        throw std::runtime_error("Workspace Python environment is incomplete or its Python executable is not runnable: " +
+                                 pathText(venvPython));
+    const std::string python = pathText(venvPython);
     if (accelerator == "amd") {
+#ifdef _WIN32
+        const std::string rocm = "7.2.1";
+        const std::string tag = "rocm7.2.1";
+        warn("AMD ROCm on Windows is experimental and depends on a compatible Radeon driver.");
+#else
         const std::string rocm = detectedRocmVersion();
         const std::string tag = rocmWheelTag(rocm);
+#endif
         if (tag.empty()) throw std::runtime_error("ROCm version could not be detected. Install a supported ROCm version before using the AMD backend.");
         info("Installing ROCm PyTorch wheels for " + rocm + " (" + tag + "). AMD support is experimental.");
-        result = runProgram({uv->string(), "pip", "install", "--python", python,
+#ifdef _WIN32
+        result = runProgram({pathText(*uv), "pip", "install", "--python", python,
+                             "--index-url", "https://download.pytorch.org/whl/" + tag,
+                             "--extra-index-url", "https://pypi.org/simple",
+                             "--index-strategy", "unsafe-best-match",
+                             "torch==2.9.1+rocm7.2.1",
+                             "torchvision==0.24.1+rocm7.2.1",
+                             "torchaudio==2.9.1+rocm7.2.1",
+                             "--upgrade", "--force-reinstall"});
+#else
+        result = runProgram({pathText(*uv), "pip", "install", "--python", python,
                              "torch<2.15", "torchvision", "torchaudio", "--index-url",
                              "https://download.pytorch.org/whl/" + tag, "--upgrade", "--force-reinstall"});
+#endif
         if (result.status != 0) throw std::runtime_error("Could not install ROCm PyTorch. Review AMD's supported ROCm/PyTorch matrix.");
-        const auto freeze = runProgram({uv->string(), "pip", "freeze", "--python", python}, {}, nullptr, {}, false);
+        const auto freeze = runProgram({pathText(*uv), "pip", "freeze", "--python", python}, {}, nullptr, {}, false);
         if (freeze.status != 0) throw std::runtime_error("Could not pin ROCm PyTorch dependencies.");
         const fs::path overrides = workspace / ".venv" / "aarforge-torch-overrides.txt";
         std::ofstream pins(overrides);
-        if (!pins) throw std::runtime_error("Could not create AMD PyTorch overrides: " + overrides.string());
+        if (!pins) throw std::runtime_error("Could not create AMD PyTorch overrides: " + pathText(overrides));
         std::istringstream lines(freeze.output);
         std::string line;
         while (std::getline(lines, line)) {
@@ -1137,24 +1618,35 @@ void setupEnvironment(const fs::path& workspace, const std::string& accelerator)
         }
         pins << "triton ; sys_platform == 'never'\nxformers ; sys_platform == 'never'\n";
         pins.close();
-        if (!pins) throw std::runtime_error("Could not write AMD PyTorch overrides: " + overrides.string());
-        result = runProgram({uv->string(), "pip", "install", "--python", python,
-                             "--overrides", overrides.string(),
+        if (!pins) throw std::runtime_error("Could not write AMD PyTorch overrides: " + pathText(overrides));
+        result = runProgram({pathText(*uv), "pip", "install", "--python", python,
+                             "--overrides", pathText(overrides),
                              "unsloth[amd]==" + std::string(kUnslothVersion),
                              "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
     } else {
-        result = runProgram({uv->string(), "pip", "install", "--python", python,
+#ifdef _WIN32
+        result = runProgram({pathText(*uv), "pip", "install", "--python", python,
+                             "--index-url", "https://pypi.org/simple",
+                             "--extra-index-url", "https://download.pytorch.org/whl/cu128",
+                             "--index-strategy", "unsafe-best-match", "--upgrade", "--reinstall",
+                             "unsloth==" + std::string(kUnslothVersion),
+                             "torch==2.9.1+cu128", "torchvision==0.24.1+cu128",
+                             "torchaudio==2.9.1+cu128",
+                             "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
+#else
+        result = runProgram({pathText(*uv), "pip", "install", "--python", python,
                              "--upgrade", "--reinstall",
                              "unsloth==" + std::string(kUnslothVersion),
                              "torch<2.15", "transformers<=5.17.0", "trl<=1.15.0", "gguf"});
+#endif
     }
     if (result.status != 0) throw std::runtime_error("AarForge Python dependency installation failed.");
     info("Checking Python dependency consistency...");
-    result = runProgram({uv->string(), "pip", "check", "--python", python});
+    result = runProgram({pathText(*uv), "pip", "check", "--python", python});
     if (result.status != 0) throw std::runtime_error("Python dependency consistency check failed.");
     std::map<std::string, std::string> environment;
     if (accelerator == "amd") environment["HF_HUB_DISABLE_XET"] = "1";
-    result = runProgram({python, (workspace / "AarForge" / "worker.py").string(), "preflight"}, environment);
+    result = runProgram({python, pathText(workspace / "AarForge" / "worker.py"), "preflight"}, environment);
     if (result.status != 0) throw std::runtime_error("Accelerator preflight failed. Review the dependency installation output.");
 }
 
@@ -1165,29 +1657,45 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
     fs::create_directories(app / "Runs");
     fs::create_directories(app / "Logs");
     fs::create_directories(app / "Models");
+#ifdef _WIN32
+    const fs::path lockPath = app / ".install.lock";
+    HANDLE lock = CreateFileW(lockPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                          OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (lock == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error("Cannot acquire workspace lock " + pathText(lockPath) +
+                             ": " + windowsError(error));
+    }
+#else
     const fs::path lockPath = app / ".install.lock";
     const int lock = open(lockPath.c_str(), O_CREAT | O_RDWR, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0)
         throw std::runtime_error("Another AarForge operation is using this workspace.");
+#endif
 
     const fs::path packagedSplash = appRoot / "assets" / "ascii-logo.ans";
     if (!fs::is_regular_file(packagedSplash))
-        throw std::runtime_error("Packaged splash image is missing: " + packagedSplash.string());
+        throw std::runtime_error("Packaged splash image is missing: " + pathText(packagedSplash));
     fs::create_directories(app / "assets");
     fs::copy_file(packagedSplash, app / "assets" / "ascii-logo.ans",
                   fs::copy_options::overwrite_existing);
 
     const fs::path packagedWorker = appRoot / "python" / "worker.py";
-    if (!fs::is_regular_file(packagedWorker)) throw std::runtime_error("Packaged Python ML backend is missing: " + packagedWorker.string());
+    if (!fs::is_regular_file(packagedWorker)) throw std::runtime_error("Packaged Python ML backend is missing: " + pathText(packagedWorker));
     fs::copy_file(packagedWorker, app / "worker.py", fs::copy_options::overwrite_existing);
     ensurePermissions(app / "worker.py", fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec);
-    const fs::path buildBinary = appRoot / "build";
-    if (!fs::is_regular_file(buildBinary)) throw std::runtime_error("Packaged build command is missing: " + buildBinary.string());
+    const fs::path buildBinary = appRoot /
+#ifdef _WIN32
+        "build.exe";
+#else
+        "build";
+#endif
+    if (!fs::is_regular_file(buildBinary)) throw std::runtime_error("Packaged build command is missing: " + pathText(buildBinary));
     const fs::path workspaceBuild = workspace / "build";
     bool copyBuild = true;
     if (fs::exists(workspaceBuild)) {
         if (!fs::is_regular_file(workspaceBuild)) {
-            throw std::runtime_error("Workspace build path is not a regular file: " + workspaceBuild.string());
+            throw std::runtime_error("Workspace build path is not a regular file: " + pathText(workspaceBuild));
         }
         std::error_code equivalentError;
         const bool sameFile = fs::equivalent(buildBinary, workspaceBuild, equivalentError);
@@ -1197,7 +1705,7 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
         if (sameFile) {
             copyBuild = false;
         } else if (!aarforge::sameFileContents(buildBinary, workspaceBuild) &&
-                   !confirm(workspaceBuild.string() + " differs from the latest build. Replace it?", false)) {
+                   !confirm(pathText(workspaceBuild) + " differs from the latest build. Replace it?", false)) {
             throw std::runtime_error("Existing workspace build was not replaced; installation was not completed.");
         }
     }
@@ -1214,7 +1722,7 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
         if (fs::is_regular_file(legacySettings)) {
             fs::copy_file(legacySettings, settings);
             ensurePermissions(settings, fs::perms::owner_read | fs::perms::owner_write);
-            info("Migrated existing workspace settings to " + settings.string());
+            info("Migrated existing workspace settings to " + pathText(settings));
         } else {
             writeSettings(settings, {
                 {"schema_version", "1"}, {"bot_name", "my_custom_bot"}, {"dataset_path", ""},
@@ -1232,8 +1740,8 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
     std::string accelerator = "nvidia";
     const auto nvidia = findExecutable("nvidia-smi");
     const bool nvidiaDevice = nvidia &&
-        captured({nvidia->string(), "--query-gpu=name", "--format=csv,noheader"}).status == 0;
-    const bool amd = fs::exists("/dev/kfd");
+        captured({pathText(*nvidia), "--query-gpu=name", "--format=csv,noheader"}).status == 0;
+    const bool amd = hasAmdDevice();
     section("Step 2 of 2 | GPU");
     if (nvidiaDevice && amd) {
         info("Choose which GPU backend AarForge should prepare.");
@@ -1244,7 +1752,7 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
         accelerator = "amd";
         warn("AMD GPU detected. AarForge's ROCm path is experimental and may not work with every GPU/driver/model.");
     } else if (!nvidiaDevice) {
-        warn("No NVIDIA GPU or AMD ROCm device node detected. Setup can continue, but training requires a compatible accelerator.");
+        warn("No NVIDIA or AMD GPU was detected. Setup can continue, but training requires a compatible accelerator.");
         info("Choose the backend you plan to use. You can finish setup without a GPU.");
         accelerator = lower(promptValue("Select backend to prepare (nvidia or amd)", "nvidia"));
         if (accelerator != "nvidia" && accelerator != "amd") throw std::runtime_error("Choose nvidia or amd.");
@@ -1258,11 +1766,19 @@ void installWorkspace(fs::path workspace, const fs::path& appRoot) {
     installOllamaIfRequested();
     section("Workspace ready");
     success("AarForge is installed.");
-    info("Workspace: " + workspace.string());
-    info("To start training: cd " + workspace.string() + " && ./build");
-    info("Run files: " + (app / "Runs").string());
-    info("Run logs: " + (app / "Logs").string());
+    info("Workspace: " + pathText(workspace));
+#ifdef _WIN32
+    info("To start training: cd " + pathText(workspace) + " && .\\build.exe");
+#else
+    info("To start training: cd " + pathText(workspace) + " && ./build");
+#endif
+    info("Run files: " + pathText(app / "Runs"));
+    info("Run logs: " + pathText(app / "Logs"));
+#ifdef _WIN32
+    CloseHandle(lock);
+#else
     close(lock);
+#endif
 }
 
 int installer(const fs::path& executable) {
@@ -1272,14 +1788,14 @@ int installer(const fs::path& executable) {
     notice("Pick the folder where you want to train and save models.");
     std::cout << ' ' << paint("1)", kSeagrass) << ' '
               << paint("Use this folder: ", kPaleSlate)
-              << paint(current.string(), kYaleBlue) << '\n'
+              << paint(pathText(current), kYaleBlue) << '\n'
               << ' ' << paint("2)", kSeagrass) << ' '
               << paint("Browse for another folder", kPaleSlate) << '\n';
     const std::string selection = readLine("? Choose 1 or 2, or enter a folder path [1]: ");
     fs::path workspace = current;
     if (selection == "2") workspace = chooseWorkspaceDirectory();
     else if (!selection.empty() && selection != "1") {
-        workspace = expandHome(selection);
+        workspace = pathFromText(expandHome(selection));
         if (workspace.empty()) throw std::runtime_error("Workspace path cannot be empty.");
     }
     installWorkspace(workspace, appRoot);
@@ -1288,24 +1804,26 @@ int installer(const fs::path& executable) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int runMain(const std::vector<std::string>& arguments) {
     try {
+        const int argc = static_cast<int>(arguments.size());
         bool noSplash = false;
         bool showHelp = false;
         bool showVersion = false;
         for (int index = 1; index < argc; ++index) {
-            const std::string argument = argv[index];
+            const std::string& argument = arguments[static_cast<std::size_t>(index)];
             if (argument == "--no-splash") noSplash = true;
             else if (argument == "--help" || argument == "-h") showHelp = true;
             else if (argument == "--version" || argument == "-V") showVersion = true;
             else if (argument == "--workspace") ++index;
         }
 
-        const fs::path invocationPath(argv[0]);
-        const std::string invokedAs = invocationPath.filename().string();
+        const fs::path invocationPath = pathFromText(arguments[0]);
+        std::string invokedAs = lower(pathText(invocationPath.filename()));
+        if (invokedAs.ends_with(".exe")) invokedAs.resize(invokedAs.size() - 4);
         const auto locatedExecutable = invocationPath.has_parent_path()
             ? std::optional<fs::path>(invocationPath)
-            : findExecutable(invocationPath.string());
+            : findExecutable(pathText(invocationPath));
         if (!locatedExecutable) throw std::runtime_error("Could not locate the AarForge executable.");
         const fs::path executable = fs::canonical(*locatedExecutable);
         if (!noSplash) showSplash(executable);
@@ -1324,17 +1842,20 @@ int main(int argc, char** argv) {
                       << "\nRun aarforge-build inside the workspace or pass --workspace DIR.\n";
             return 0;
         }
+        std::string executableName = lower(pathText(executable.filename()));
+        if (executableName.ends_with(".exe")) executableName.resize(executableName.size() - 4);
         bool buildCommand = invokedAs == "build" || invokedAs == "aarforge-build" ||
-                            executable.filename() == "build";
+                            executableName == "build";
         int firstOption = 1;
-        if (!buildCommand && argc > 1 && std::string(argv[1]) == "build") {
+        if (!buildCommand && argc > 1 && arguments[1] == "build") {
             firstOption = 2;
             buildCommand = true;
         }
         if (!buildCommand) {
             for (int index = firstOption; index < argc; ++index) {
-                if (std::string(argv[index]) != "--no-splash") {
-                    throw std::runtime_error("Unknown installer option: " + std::string(argv[index]) +
+                if (arguments[static_cast<std::size_t>(index)] != "--no-splash") {
+                    throw std::runtime_error("Unknown installer option: " +
+                                             arguments[static_cast<std::size_t>(index)] +
                                              ". Use --help for usage.");
                 }
             }
@@ -1343,16 +1864,17 @@ int main(int argc, char** argv) {
 
         fs::path workspace = fs::current_path();
         for (int index = firstOption; index < argc; ++index) {
-            const std::string argument = argv[index];
+            const std::string& argument = arguments[static_cast<std::size_t>(index)];
             if (argument == "--no-splash") {
                 continue;
             } else if (argument == "--workspace") {
                 if (index + 1 >= argc) throw std::runtime_error("--workspace requires a directory path.");
-                workspace = expandHome(argv[++index]);
+                workspace = pathFromText(expandHome(arguments[static_cast<std::size_t>(++index)]));
             } else {
                 throw std::runtime_error("Unknown build option: " + argument + ". Use --help for usage.");
             }
         }
+
         if (workspace.is_relative()) workspace = fs::current_path() / workspace;
         return build(workspace.lexically_normal());
     } catch (const std::exception& error) {
@@ -1363,3 +1885,27 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+    for (const DWORD descriptor : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+        HANDLE console = GetStdHandle(descriptor);
+        DWORD mode = 0;
+        if (console != INVALID_HANDLE_VALUE && GetConsoleMode(console, &mode))
+            SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+    std::vector<std::string> arguments;
+    arguments.reserve(static_cast<std::size_t>(argc));
+    for (int index = 0; index < argc; ++index) arguments.push_back(narrow(argv[index]));
+    return runMain(arguments);
+}
+#else
+int main(int argc, char** argv) {
+    std::vector<std::string> arguments;
+    arguments.reserve(static_cast<std::size_t>(argc));
+    for (int index = 0; index < argc; ++index) arguments.emplace_back(argv[index]);
+    return runMain(arguments);
+}
+#endif
