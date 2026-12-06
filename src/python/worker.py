@@ -106,11 +106,16 @@ def _module_available(name: str) -> bool:
         return False
 
 
-def _create_hard_link(source: Path, destination: Path, description: str) -> None:
-    try:
-        os.link(source, destination)
-    except OSError as exc:
-        fail(f"Could not create a hard link for {description}: {exc}")
+def _ollama_gguf_reference(
+    files: list[Path],
+    output_dir: Path,
+    shard_stem: str | None = None,
+) -> Path:
+    if len(files) == 1:
+        return files[0]
+    if not shard_stem:
+        fail("Cannot create an Ollama reference for an ambiguous GGUF file set.")
+    return output_dir / f"{shard_stem}-*.gguf"
 
 
 def preflight(require_device: bool = False) -> None:
@@ -373,17 +378,8 @@ def export() -> None:
         "mmproj_files": [str(path.resolve()) for path in projectors],
     }
     (output_dir / "export_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    if len(valid) == 1:
-        alias = output_dir / "main.gguf"
-        if valid[0] != alias:
-            _create_hard_link(valid[0], alias, "the Ollama GGUF reference without copying the model")
-        from_value = alias
-    else:
-        import_dir = Path(os.environ["AARFORGE_RUN_DIR"]) / "ollama_import_shards"
-        import_dir.mkdir(exist_ok=False)
-        for path in valid:
-            _create_hard_link(path, import_dir / path.name, f"GGUF shard {path.name}")
-        from_value = import_dir / f"{next(iter(stems))}-*.gguf"
+    shard_stem = next(iter(stems)) if len(valid) > 1 else None
+    from_value = _ollama_gguf_reference(valid, output_dir, shard_stem)
     prompt = os.environ["AARFORGE_SYSTEM_PROMPT"]
     if '"""' in prompt or "\x00" in prompt:
         fail("System prompt cannot contain triple quotes or NUL.")

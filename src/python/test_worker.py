@@ -1,10 +1,13 @@
 import tempfile
+import os
+import sys
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import worker
-from worker import _create_hard_link, _warmup_steps, validate_dependency_versions
+from worker import _ollama_gguf_reference, _warmup_steps, validate_dependency_versions
 
 
 class DependencyVersionTests(unittest.TestCase):
@@ -31,17 +34,63 @@ class WarmupStepTests(unittest.TestCase):
         self.assertEqual(_warmup_steps(100), 3)
 
 
-class HardLinkTests(unittest.TestCase):
-    def test_creates_a_shared_file_reference_without_copying(self) -> None:
+class OllamaGgufReferenceTests(unittest.TestCase):
+    def test_single_file_reference_uses_the_exported_file_without_linking(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
-            source = Path(temporary_directory) / 'model.gguf'
-            reference = Path(temporary_directory) / 'main.gguf'
-            source.write_bytes(b'GGUF')
+            output = Path(temporary_directory)
+            source = output / 'model.gguf'
+            self.assertEqual(_ollama_gguf_reference([source], output), source)
 
-            _create_hard_link(source, reference, 'test model')
+    def test_sharded_model_reference_uses_original_shard_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory)
+            shards = [output / 'model-00001-of-00002.gguf', output / 'model-00002-of-00002.gguf']
+            self.assertEqual(
+                _ollama_gguf_reference(shards, output, 'model'),
+                output / 'model-*.gguf',
+            )
 
-            self.assertTrue(source.samefile(reference))
-            self.assertEqual(reference.read_bytes(), b'GGUF')
+    def test_rejects_multiple_files_without_a_shard_stem(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory)
+            files = [output / 'first.gguf', output / 'second.gguf']
+            with self.assertRaisesRegex(SystemExit, "ambiguous GGUF file set"):
+                _ollama_gguf_reference(files, output)
+
+    def test_export_writes_modelfile_with_original_gguf_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            export_dir = root / 'run' / 'gguf'
+            run_dir = root / 'run'
+            model_path = export_dir / 'trained model.Q4_K_M.gguf'
+
+            class FakeModel:
+                def save_pretrained_gguf(self, destination: str, _tokenizer: object, **_kwargs: object) -> None:
+                    output = Path(destination)
+                    output.mkdir(parents=True, exist_ok=True)
+                    (output / model_path.name).write_bytes(b'GGUF')
+
+            class FakeFastLanguageModel:
+                @staticmethod
+                def from_pretrained(**_kwargs: object) -> tuple[FakeModel, object]:
+                    return FakeModel(), object()
+
+            unsloth = types.ModuleType('unsloth')
+            unsloth.FastLanguageModel = FakeFastLanguageModel
+            environment = {
+                'AARFORGE_ADAPTER_DIR': str(run_dir / 'adapter'),
+                'AARFORGE_GGUF_DIR': str(export_dir),
+                'AARFORGE_MAX_SEQ_LENGTH': '1024',
+                'AARFORGE_RUN_DIR': str(run_dir),
+                'AARFORGE_SYSTEM_PROMPT': 'Test assistant',
+                'AARFORGE_MODEL_TEMP': '0.7',
+            }
+            with patch.dict(sys.modules, {'unsloth': unsloth}), patch.dict(os.environ, environment):
+                worker.export()
+
+            self.assertEqual(model_path.read_bytes(), b'GGUF')
+            self.assertIn(f'FROM {model_path.as_posix()}', (run_dir / 'Modelfile').read_text())
+            self.assertFalse((export_dir / 'main.gguf').exists())
 
 
 class PythonRuntimeTests(unittest.TestCase):
