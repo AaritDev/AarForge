@@ -12,10 +12,47 @@ namespace {
 
 void skipWhitespace(const std::string& input, std::size_t& offset) {
     while (offset < input.size() &&
-           std::isspace(static_cast<unsigned char>(input[offset]))) {
+           (input[offset] == ' ' || input[offset] == '\t' ||
+            input[offset] == '\n' || input[offset] == '\r')) {
         ++offset;
     }
 }
+
+unsigned int parseHexCodeUnit(const std::string& input, std::size_t& offset) {
+    if (offset + 4 > input.size()) {
+        throw std::runtime_error("Incomplete Unicode escape in settings.");
+    }
+    unsigned int codeUnit = 0;
+    for (int i = 0; i < 4; ++i) {
+        const char digit = input[offset++];
+        codeUnit <<= 4;
+        if (digit >= '0' && digit <= '9') codeUnit += digit - '0';
+        else if (digit >= 'a' && digit <= 'f') codeUnit += digit - 'a' + 10;
+        else if (digit >= 'A' && digit <= 'F') codeUnit += digit - 'A' + 10;
+        else throw std::runtime_error("Invalid Unicode escape in settings.");
+    }
+    return codeUnit;
+}
+
+void appendUtf8(std::string& output, unsigned int codepoint) {
+    if (codepoint <= 0x7f) {
+        output.push_back(static_cast<char>(codepoint));
+    } else if (codepoint <= 0x7ff) {
+        output.push_back(static_cast<char>(0xc0 | (codepoint >> 6)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    } else if (codepoint <= 0xffff) {
+        output.push_back(static_cast<char>(0xe0 | (codepoint >> 12)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    } else {
+        output.push_back(static_cast<char>(0xf0 | (codepoint >> 18)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f)));
+        output.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    }
+}
+
+void skipValue(const std::string& input, std::size_t& offset);
 
 std::string parseString(const std::string& input, std::size_t& offset) {
     if (offset >= input.size() || input[offset] != '"') {
@@ -27,6 +64,9 @@ std::string parseString(const std::string& input, std::size_t& offset) {
         const char current = input[offset++];
         if (current == '"') {
             return value;
+        }
+        if (static_cast<unsigned char>(current) < 0x20) {
+            throw std::runtime_error("Unescaped control character in settings string.");
         }
         if (current != '\\') {
             value.push_back(current);
@@ -46,27 +86,22 @@ std::string parseString(const std::string& input, std::size_t& offset) {
             case 'r': value.push_back('\r'); break;
             case 't': value.push_back('\t'); break;
             case 'u': {
-                if (offset + 4 > input.size()) {
-                    throw std::runtime_error("Incomplete Unicode escape in settings.");
-                }
-                unsigned int codepoint = 0;
-                for (int i = 0; i < 4; ++i) {
-                    const char digit = input[offset++];
-                    codepoint <<= 4;
-                    if (digit >= '0' && digit <= '9') codepoint += digit - '0';
-                    else if (digit >= 'a' && digit <= 'f') codepoint += digit - 'a' + 10;
-                    else if (digit >= 'A' && digit <= 'F') codepoint += digit - 'A' + 10;
-                    else throw std::runtime_error("Invalid Unicode escape in settings.");
-                }
-                if (codepoint <= 0x7f) {
-                    value.push_back(static_cast<char>(codepoint));
-                } else if (codepoint <= 0x7ff) {
-                    value.push_back(static_cast<char>(0xc0 | (codepoint >> 6)));
-                    value.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+                const unsigned int first = parseHexCodeUnit(input, offset);
+                if (first >= 0xd800 && first <= 0xdbff) {
+                    if (offset + 2 > input.size() || input[offset] != '\\' ||
+                        input[offset + 1] != 'u') {
+                        throw std::runtime_error("High surrogate is missing its low surrogate in settings.");
+                    }
+                    offset += 2;
+                    const unsigned int second = parseHexCodeUnit(input, offset);
+                    if (second < 0xdc00 || second > 0xdfff) {
+                        throw std::runtime_error("Invalid low surrogate in settings.");
+                    }
+                    appendUtf8(value, 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00));
+                } else if (first >= 0xdc00 && first <= 0xdfff) {
+                    throw std::runtime_error("Unexpected low surrogate in settings.");
                 } else {
-                    value.push_back(static_cast<char>(0xe0 | (codepoint >> 12)));
-                    value.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
-                    value.push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+                    appendUtf8(value, first);
                 }
                 break;
             }
@@ -85,30 +120,90 @@ void skipValue(const std::string& input, std::size_t& offset) {
         static_cast<void>(parseString(input, offset));
         return;
     }
-    const char opening = input[offset];
-    if (opening == '{' || opening == '[') {
-        const char closing = opening == '{' ? '}' : ']';
-        int depth = 0;
-        bool quoted = false;
-        bool escaped = false;
-        while (offset < input.size()) {
-            const char current = input[offset++];
-            if (quoted) {
-                if (escaped) escaped = false;
-                else if (current == '\\') escaped = true;
-                else if (current == '"') quoted = false;
-                continue;
-            }
-            if (current == '"') quoted = true;
-            else if (current == opening) ++depth;
-            else if (current == closing && --depth == 0) return;
-        }
-        throw std::runtime_error("Unterminated nested JSON value in settings.");
-    }
-    while (offset < input.size() && input[offset] != ',' &&
-           input[offset] != '}' && input[offset] != ']') {
+    if (input[offset] == '{') {
         ++offset;
+        skipWhitespace(input, offset);
+        if (offset < input.size() && input[offset] == '}') {
+            ++offset;
+            return;
+        }
+        while (offset < input.size()) {
+            static_cast<void>(parseString(input, offset));
+            skipWhitespace(input, offset);
+            if (offset >= input.size() || input[offset++] != ':') {
+                throw std::runtime_error("Expected ':' in nested settings object.");
+            }
+            skipValue(input, offset);
+            skipWhitespace(input, offset);
+            if (offset < input.size() && input[offset] == '}') {
+                ++offset;
+                return;
+            }
+            if (offset >= input.size() || input[offset++] != ',') {
+                throw std::runtime_error("Expected ',' or '}' in nested settings object.");
+            }
+            skipWhitespace(input, offset);
+        }
+        throw std::runtime_error("Unterminated nested JSON object in settings.");
     }
+    if (input[offset] == '[') {
+        ++offset;
+        skipWhitespace(input, offset);
+        if (offset < input.size() && input[offset] == ']') {
+            ++offset;
+            return;
+        }
+        while (offset < input.size()) {
+            skipValue(input, offset);
+            skipWhitespace(input, offset);
+            if (offset < input.size() && input[offset] == ']') {
+                ++offset;
+                return;
+            }
+            if (offset >= input.size() || input[offset++] != ',') {
+                throw std::runtime_error("Expected ',' or ']' in nested settings array.");
+            }
+            skipWhitespace(input, offset);
+        }
+        throw std::runtime_error("Unterminated nested JSON array in settings.");
+    }
+
+    if (input.compare(offset, 4, "true") == 0) {
+        offset += 4;
+        return;
+    }
+    if (input.compare(offset, 5, "false") == 0 ||
+        input.compare(offset, 4, "null") == 0) {
+        offset += input[offset] == 'f' ? 5 : 4;
+        return;
+    }
+
+    const std::size_t start = offset;
+    if (input[offset] == '-') ++offset;
+    if (offset < input.size() && input[offset] == '0') {
+        ++offset;
+    } else {
+        const std::size_t integerStart = offset;
+        while (offset < input.size() && std::isdigit(static_cast<unsigned char>(input[offset])))
+            ++offset;
+        if (integerStart == offset) throw std::runtime_error("Invalid JSON value in settings.");
+    }
+    if (offset < input.size() && input[offset] == '.') {
+        ++offset;
+        const std::size_t fractionStart = offset;
+        while (offset < input.size() && std::isdigit(static_cast<unsigned char>(input[offset])))
+            ++offset;
+        if (fractionStart == offset) throw std::runtime_error("Invalid JSON number in settings.");
+    }
+    if (offset < input.size() && (input[offset] == 'e' || input[offset] == 'E')) {
+        ++offset;
+        if (offset < input.size() && (input[offset] == '+' || input[offset] == '-')) ++offset;
+        const std::size_t exponentStart = offset;
+        while (offset < input.size() && std::isdigit(static_cast<unsigned char>(input[offset])))
+            ++offset;
+        if (exponentStart == offset) throw std::runtime_error("Invalid JSON number in settings.");
+    }
+    if (start == offset) throw std::runtime_error("Invalid JSON value in settings.");
 }
 
 }  // namespace
@@ -332,15 +427,21 @@ std::map<std::string, std::string> parseSettingsJson(const std::string& input) {
             skipValue(input, offset);
         }
         skipWhitespace(input, offset);
-        if (offset < input.size() && input[offset] == ',') {
-            ++offset;
-            skipWhitespace(input, offset);
-        } else {
-            break;
+        if (offset < input.size() && input[offset] == '}') break;
+        if (offset >= input.size() || input[offset++] != ',') {
+            throw std::runtime_error("Expected ',' or '}' after a settings value.");
         }
+        skipWhitespace(input, offset);
+        if (offset < input.size() && input[offset] == '}')
+            throw std::runtime_error("Trailing comma in settings object.");
     }
     if (offset >= input.size() || input[offset] != '}') {
         throw std::runtime_error("Settings object is incomplete.");
+    }
+    ++offset;
+    skipWhitespace(input, offset);
+    if (offset != input.size()) {
+        throw std::runtime_error("Unexpected data after settings object.");
     }
     return result;
 }

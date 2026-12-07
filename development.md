@@ -112,10 +112,17 @@ release/<version>/
 ```
 
 The release directory contains three ZIP archives and their matching checksums.
-The Windows ZIP includes `setup.ps1`, versioned Windows installer and builder
-executables, the Python worker, required assets, and its own `Install.md`.
-Windows binaries are cross-compiled on Linux; the release script cannot run them
-there, so verify their runtime behavior on a Windows machine before publishing.
+If the selected version's tag or output directory already exists, `release.sh`
+asks before rebuilding local archives. It never moves an existing tag; rebuilt
+archives use the current working tree and may therefore differ from the source
+snapshot referenced by that tag. The script does not upload archives or modify
+an existing GitHub Release.
+The Windows ZIP includes `setup.ps1`, versioned native Windows x86-64 installer
+and builder executables, the Python worker, required assets, and its own
+`Install.md`. Windows x86-64 with NVIDIA CUDA is a supported platform. Linux
+release builds use MinGW-w64, and the Windows test executable can be run through
+Wine when available; verify platform-specific setup and GPU behavior on Windows
+when validating a release.
 
 **Important:** Release packaging pushes Git tags to `origin`, but does not upload release archives or publish a GitHub Release. Those operations must be performed separately if required.
 

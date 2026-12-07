@@ -43,15 +43,15 @@ No massive infrastructure. No complicated cloud setup. Just your GPU, your datas
 
 ## Requirements
 
-- **Operating system:** Linux x86-64 or Windows 11 x64.
+- **Operating system:** Linux x86-64 or Windows 11 x64. Both are supported platforms; Windows releases include native x86-64 executables.
 - **Setup tools:** Linux setup needs Bash and standard command-line utilities. Windows setup uses PowerShell and the prebuilt Windows release ZIP; building from a Windows source checkout requires MinGW-w64 `g++`.
 - **Network:** Internet access to download UV, Python packages, and the selected Hugging Face model.
-- **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is the supported configuration. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
+- **GPU:** NVIDIA with a compatible CUDA/PyTorch setup is supported on Linux and Windows. AMD support is experimental, is not guaranteed, and requires a compatible ROCm GPU, driver, and PyTorch build. See the [Unsloth AMD guide](https://unsloth.ai/docs/get-started/install/amd) and [AMD ROCm compatibility documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/compatibility.html).
 - **Memory:** 6 GB or more of VRAM is a rough recommendation; the actual requirement depends on the model, context length, and training settings.
 - **Disk:** Plan for at least 20 GB free to start. Model weights, package downloads, training artifacts, and export files can require substantially more. AarForge limits retained run artifacts, but it does not clear Python, Hugging Face, or Ollama data stored outside its run folders.
 - **GGUF export tools:** Linux needs `git`, `cmake`, `make`, and a C++ compiler. Windows needs Git, CMake, Ninja, and Visual Studio C++ Build Tools. Setup warns about missing tools; GGUF export may fail without them.
 
-Linux workspace setup creates a Python 3.13 environment by default and can reuse Python 3.10–3.13 environments. Windows setup uses Python 3.12 for the available CUDA and experimental ROCm packages; it only reuses Python 3.12 environments.
+Linux workspace setup creates a Python 3.13 environment by default and can reuse Python 3.10–3.13 environments. Windows setup uses Python 3.12 for CUDA and experimental ROCm packages; it only reuses Python 3.12 environments.
 
 ## Installation
 

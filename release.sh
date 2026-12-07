@@ -55,14 +55,34 @@ RELEASE_VERSION="${RELEASE_VERSION:-$CURRENT_VERSION}"
 [[ "$RELEASE_VERSION" =~ $VERSION_PATTERN ]] ||
     die "Invalid release version '$RELEASE_VERSION'; expected a version such as 1.2.3 or 1.2.3-beta.2."
 RELEASE_TAG="v$RELEASE_VERSION"
-if git -C "$ROOT_DIR" rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
-    die "Git tag already exists: $RELEASE_TAG"
-fi
-
 RELEASE_ROOT="$ROOT_DIR/release"
 RELEASE_DIR="$RELEASE_ROOT/$RELEASE_VERSION"
-[[ ! -e "$RELEASE_DIR" && ! -L "$RELEASE_DIR" ]] ||
-    die "Release directory already exists: $RELEASE_DIR"
+TAG_EXISTS=0
+if git -C "$ROOT_DIR" rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+    TAG_EXISTS=1
+fi
+RELEASE_DIR_EXISTS=0
+if [[ -e "$RELEASE_DIR" || -L "$RELEASE_DIR" ]]; then
+    [[ -d "$RELEASE_DIR" && ! -L "$RELEASE_DIR" ]] ||
+        die "Existing release path is not a real directory: $RELEASE_DIR"
+    RELEASE_DIR_EXISTS=1
+fi
+if (( TAG_EXISTS || RELEASE_DIR_EXISTS )); then
+    printf '\nRelease v%s already exists' "$RELEASE_VERSION"
+    if (( TAG_EXISTS )); then
+        printf ' as a Git tag'
+    fi
+    printf '.\n'
+    if (( TAG_EXISTS )); then
+        printf '[WARN] Rebuilt archives will come from the current working tree; tag %s remains unchanged.\n' "$RELEASE_TAG"
+    fi
+    printf 'Rebuild its local ZIPs from this working tree? The existing tag will not be changed. [y/N]: '
+    IFS= read -r REBUILD_ANSWER || die 'No answer received; existing release was left unchanged.'
+    case "${REBUILD_ANSWER,,}" in
+        y|yes) ;;
+        *) die 'Existing release was left unchanged.' ;;
+    esac
+fi
 
 for source in VERSION setup.sh setup.ps1 LICENSE assets/ascii-logo.ans \
               assets/Install-linux-x86-64.md assets/Install-linux-x86.md \
@@ -201,19 +221,35 @@ printf '%s\n' "$RELEASE_VERSION" > "$PACKAGE_WINDOWS/VERSION"
 create_zip "$PACKAGE_WINDOWS" "$ARCHIVE_WINDOWS" "AarForge-windows-x86-64"
 write_checksum "$ARCHIVE_WINDOWS"
 
-mv -T -n -- "$RELEASE_CONTENTS" "$RELEASE_DIR"
-[[ ! -d "$RELEASE_CONTENTS" ]] ||
-    die "Release directory appeared while packaging; refusing to overwrite: $RELEASE_DIR"
+if (( RELEASE_DIR_EXISTS )); then
+    for archive_name in \
+        AarForge-linux-x86-64.zip AarForge-linux-x86-64.zip.sha256 \
+        AarForge-linux-x86.zip AarForge-linux-x86.zip.sha256 \
+        AarForge-windows-x86-64.zip AarForge-windows-x86-64.zip.sha256; do
+        [[ -f "$RELEASE_CONTENTS/$archive_name" ]] ||
+            die "Staged release archive is missing: $RELEASE_CONTENTS/$archive_name"
+        mv -f -- "$RELEASE_CONTENTS/$archive_name" "$RELEASE_DIR/$archive_name"
+    done
+    rmdir -- "$RELEASE_CONTENTS"
+else
+    mv -T -n -- "$RELEASE_CONTENTS" "$RELEASE_DIR"
+    [[ ! -d "$RELEASE_CONTENTS" ]] ||
+        die "Release directory appeared while packaging; refusing to overwrite: $RELEASE_DIR"
+fi
 printf '%s\n' "$RELEASE_VERSION" > "$VERSION_TMP"
 mv -f -- "$VERSION_TMP" "$VERSION_FILE"
 VERSION_TMP=''
 
-if ! git -C "$ROOT_DIR" tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"; then
-    die "The release files are ready, but Git tag $RELEASE_TAG was not created. Resolve the Git error, then create the tag manually."
-fi
+if (( TAG_EXISTS )); then
+    printf '[INFO] Kept existing tag %s unchanged.\n' "$RELEASE_TAG"
+else
+    if ! git -C "$ROOT_DIR" tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"; then
+        die "The release files are ready, but Git tag $RELEASE_TAG was not created. Resolve the Git error, then create the tag manually."
+    fi
 
-if ! git -C "$ROOT_DIR" push origin --tags; then
-    die "Release files and local tag $RELEASE_TAG are ready, but pushing tags to origin failed. Push manually with: git push origin --tags"
+    if ! git -C "$ROOT_DIR" push origin --tags; then
+        die "Release files and local tag $RELEASE_TAG are ready, but pushing tags to origin failed. Push manually with: git push origin --tags"
+    fi
 fi
 
 printf '\n[OK] AarForge %s is ready:\n' "$RELEASE_VERSION"
@@ -221,5 +257,9 @@ printf '  Directory: %s\n' "$RELEASE_DIR"
 printf '  Linux x86-64: %s\n' "$RELEASE_DIR/AarForge-linux-x86-64.zip"
 printf '  Linux x86:    %s\n' "$RELEASE_DIR/AarForge-linux-x86.zip"
 printf '  Windows x86-64: %s\n' "$RELEASE_DIR/AarForge-windows-x86-64.zip"
-printf '  Git tag:   %s (pushed to origin)\n' "$RELEASE_TAG"
+if (( TAG_EXISTS )); then
+    printf '  Git tag:   %s (existing; unchanged)\n' "$RELEASE_TAG"
+else
+    printf '  Git tag:   %s (pushed to origin)\n' "$RELEASE_TAG"
+fi
 printf 'Updated %s to %s.\n' "$VERSION_FILE" "$RELEASE_VERSION"

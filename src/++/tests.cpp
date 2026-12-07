@@ -31,6 +31,30 @@ int main() {
     assert(settings.at("system_prompt") == "line\nquote: \"ok\"");
     assert(aarforge::jsonEscape("a\nb") == "a\\nb");
 
+    const auto unicodeSettings = parseSettingsJson(R"({"emoji":"\uD83D\uDE00"})");
+    assert(unicodeSettings.at("emoji") == "\xf0\x9f\x98\x80");
+
+    const auto nestedSettings = parseSettingsJson(
+        R"({"ignored":{"array":[1,{"nested":true}]},"bot_name":"still parsed"})");
+    assert(nestedSettings.at("bot_name") == "still parsed");
+
+    const auto rejectsInvalidSettings = [](const std::string& input) {
+        try {
+            static_cast<void>(parseSettingsJson(input));
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    assert(rejectsInvalidSettings(R"({"value":"\uD83D"})"));
+    assert(rejectsInvalidSettings(R"({"value":"\uDE00"})"));
+    assert(rejectsInvalidSettings(R"({"ignored":{"array":[1}})"));
+    assert(rejectsInvalidSettings(R"({"ignored":{"key":"value",}})"));
+    assert(rejectsInvalidSettings(R"({"value":"ok",})"));
+    assert(rejectsInvalidSettings(R"({"value":"ok"} trailing)"));
+    assert(rejectsInvalidSettings(std::string("{\"value\":\"line\nbreak\"}")));
+    assert(rejectsInvalidSettings(std::string("\v{}")));
+
     const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() / ("aarforge-tests-" + std::to_string(unique));
